@@ -66,3 +66,12 @@ def test_via_dumps_volume_is_not_in_file_level_include(raw):
     t2 = backup_lists(Inventory.model_validate(raw))["hosts"]["node1"]["T2"]
     assert "db_raw" not in [i["ref"] for i in t2["include"]]
     assert [i["ref"] for i in t2["via_dumps"]] == ["db_raw"]
+
+
+def test_escrow_item_is_never_in_include_and_the_key_is_optional(raw):
+    from fehrist.model import Inventory
+    base = backup_lists(Inventory.model_validate(raw))
+    assert all("escrow" not in t for h in base["hosts"].values() for t in h.values())
+    raw["services"][1]["data"].append({"name": "keys", "kind": "path", "ref": "/var/db/keys", "tier": "T1", "backup": "escrow", "host": "node2"})
+    t1 = backup_lists(Inventory.model_validate(raw))["hosts"]["node2"]["T1"]
+    assert t1["include"] == [] and t1["escrow"] == [{"kind": "path", "ref": "/var/db/keys", "service": "db"}]

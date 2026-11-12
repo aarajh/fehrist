@@ -283,6 +283,58 @@ def test_explicit_null_survives_the_entity_roundtrip(raw):
     assert errs == [] and back.model_dump() == i.model_dump()
 
 
+# ---- optional offsite key in backup-lists.v1
+
+OFFSITE = {"remote": "r-crypt", "backend": "s3 via rclone crypt", "root_folder_id": "F", "scope": "write-only", "schedule": "nightly",
+           "unit": "x.timer", "script": "~/x.sh", "keep_deleted_days": 60, "keys": "item"}
+
+
+def test_backup_lists_has_no_offsite_key_unless_configured(inv):
+    assert "offsite" not in json.loads(outputs(inv)["backup-lists.v1.json"])
+
+
+def test_t1_offsite_is_exposed_as_an_optional_key_without_changing_existing_ones(raw):
+    before = json.loads(outputs(Inventory.model_validate(raw))["backup-lists.v1.json"])
+    raw["tiers"]["T1"]["offsite"] = OFFSITE
+    after = json.loads(outputs(Inventory.model_validate(raw))["backup-lists.v1.json"])
+    assert {k: v for k, v in after.items() if k != "offsite"} == before  # existing keys byte-for-byte
+    assert after["offsite"] == {"T1": {**OFFSITE, "base": None, "items": [], "sources": [
+        {"host": "node1", "kind": "path", "ref": "/mnt/a/keep", "excludes": []}]}}
+
+
+def test_offsite_sources_skip_aliases_and_via_dumps(raw):
+    raw["tiers"]["T1"]["offsite"] = OFFSITE
+    raw["services"][3]["data"] += [
+        {"name": "also", "kind": "path", "ref": "/mnt/a/also", "alias_of": "store/keep"},
+        {"name": "pg", "kind": "volume", "ref": "pgraw", "tier": "T1", "backup": "via-dumps"}]
+    refs = [s["ref"] for s in json.loads(outputs(Inventory.model_validate(raw))["backup-lists.v1.json"])["offsite"]["T1"]["sources"]]
+    assert refs == ["/mnt/a/keep"]
+
+
+def test_per_item_offsite_destinations_become_items(raw):
+    raw["tiers"]["T1"]["offsite"] = {**OFFSITE, "base": "backup"}
+    raw["services"][3]["data"][0]["offsite"] = {"dest": "tier1/keep"}
+    raw["services"][0]["data"][0]["offsite"] = {"dest": "tier2/web", "source": "/stage/web", "producer": "~/stage.sh web"}
+    items = json.loads(outputs(Inventory.model_validate(raw))["backup-lists.v1.json"])["offsite"]["T1"]["items"]
+    assert items == [
+        {"source": "/mnt/a/keep", "dest": "tier1/keep", "service": "store", "name": "keep", "producer": None},
+        {"source": "/stage/web", "dest": "tier2/web", "service": "web", "name": "main", "producer": "~/stage.sh web"}]
+
+
+def test_offsite_dest_rules(raw):
+    from fehrist.validate import problems
+    raw["services"][3]["data"][0]["offsite"] = {"dest": "/abs"}
+    raw["services"][3]["data"][1]["offsite"] = {"dest": "a/../b"}
+    ps = problems(Inventory.model_validate(raw))
+    assert sum("must be a relative path" in p for p in ps) == 2
+    raw["services"][3]["data"][0]["offsite"] = {"dest": "same"}
+    raw["services"][3]["data"][1]["offsite"] = {"dest": "same"}
+    assert any("used by more than one item" in p for p in problems(Inventory.model_validate(raw)))
+    raw["services"][3]["data"][1]["offsite"] = {"dest": "ok"}
+    raw["services"][0]["data"][0]["offsite"] = {"dest": "vol"}  # volume item without a source
+    assert any("needs an explicit source" in p for p in problems(Inventory.model_validate(raw)))
+
+
 def test_find_consumers_ignores_terraform_module_cache_repo_copies_and_markdown(tmp_path):
     own = tmp_path / "inventory"
     own.mkdir(parents=True)

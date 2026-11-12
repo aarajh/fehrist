@@ -79,6 +79,13 @@ def problems(inv: Inventory) -> list[str]:
                     out.append(f"{s.name}/{c.name}: drift needs repo_root and source_paths (own or shared)")
         if s.drift and s.drift.containers and s.kind != "compose":
             out.append(f"{s.name}: drift.containers only applies to compose components")
+        for i in s.data:
+            if i.offsite:
+                d = i.offsite.dest
+                if d.startswith("/") or ".." in d.split("/") or not d.strip("/"):
+                    out.append(f"{s.name}/{i.name}: offsite dest {d!r} must be a relative path without '..'")
+                if i.kind != "path" and not i.offsite.source:
+                    out.append(f"{s.name}/{i.name}: offsite needs an explicit source for a {i.kind} item")
         for n, count in Counter(i.name for i in s.data).items():
             if count > 1:
                 out.append(f"{s.name}: duplicate data item name {n}")
@@ -101,6 +108,10 @@ def problems(inv: Inventory) -> list[str]:
     for host, targets in sorted(claims.items()):
         if len(targets) > 1:
             out.append(f"url host {host} is claimed with different target hosts: {sorted(targets)}")
+    dests = Counter(i.offsite.dest for s in inv.services for i in s.data if i.offsite)
+    for d, count in dests.items():
+        if count > 1:
+            out.append(f"offsite dest {d} is used by more than one item")
     items = {f"{s.name}/{i.name}": i for s in inv.services for i in s.data}
     for s in inv.services:
         for i in s.data:

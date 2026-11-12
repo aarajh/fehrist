@@ -24,6 +24,9 @@ def backup_lists(inv: Inventory) -> dict[str, Any]:
             if i.backup == "via-dumps":
                 bucket["via_dumps"].append({"kind": i.kind, "ref": i.ref, "service": s.name})
                 continue
+            if i.backup == "escrow":  # optional key: only present when a tier has escrowed items
+                bucket.setdefault("escrow", []).append({"kind": i.kind, "ref": i.ref, "service": s.name})
+                continue
             bucket["include"].append(
                 {"kind": i.kind, "ref": i.ref, "service": s.name, "name": i.name, "excludes": list(i.excludes)}
             )
@@ -32,16 +35,32 @@ def backup_lists(inv: Inventory) -> dict[str, Any]:
                     bucket["exclude"].append(e)
     for by_tier in hosts.values():
         for bucket in by_tier.values():
+            bucket["escrow"] = sorted(bucket["escrow"], key=lambda x: (x["kind"], x["ref"])) if "escrow" in bucket else None
+            if bucket["escrow"] is None:
+                del bucket["escrow"]
             bucket["via_dumps"].sort(key=lambda x: (x["kind"], x["ref"]))
             bucket["include"].sort(key=lambda x: (x["kind"], x["ref"]))
             bucket.setdefault("no_backup", [])
             bucket["no_backup"].sort(key=lambda x: (x["kind"], x["ref"]))
-    retention = {t: tier.model_dump(exclude={"desc"}) for t, tier in inv.tiers.items()}
+    retention = {t: tier.model_dump(exclude={"desc", "offsite"}) for t, tier in inv.tiers.items()}
     doc = {
         "retention": retention,
         "anonymous_volumes_tier": inv.anonymous_volumes_tier,
         "hosts": {h: hosts[h] for h in inv.hosts if h in hosts},
     }
+    # Optional key, present only when a tier configures an offsite copy (existing keys keep their shape).
+    offsite = {}
+    for t, tier in inv.tiers.items():
+        if tier.offsite:
+            sources: list[dict[str, Any]] = [{"host": item_host(s, i), "kind": i.kind, "ref": i.ref, "excludes": list(i.excludes)}
+                       for s in inv.services for i in s.data
+                       if i.tier == t and not i.alias_of and i.backup is None]
+            planned: list[dict[str, Any]] = [{"source": i.offsite.source or i.ref, "dest": i.offsite.dest, "service": s.name, "name": i.name,
+                        "producer": i.offsite.producer}
+                       for s in inv.services for i in s.data if i.offsite]
+            offsite[t] = {**tier.offsite.model_dump(), "items": sorted(planned, key=lambda x: x["dest"]), "sources": sorted(sources, key=lambda x: (x["host"], x["kind"], x["ref"]))}
+    if offsite:
+        doc["offsite"] = offsite
     return doc
 
 

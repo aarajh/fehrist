@@ -39,6 +39,21 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class Offsite(Strict):
+    """An offsite copy of a tier's data. Credentials are named, never stored."""
+
+    remote: str  # rclone remote the copy is written to, e.g. an encrypting remote
+    backend: str
+    base: str | None = None  # path under the remote that holds all destinations
+    root_folder_id: str | None = None  # folder ID the base remote is pinned to, when the backend addresses folders by ID
+    scope: str
+    schedule: str
+    unit: str
+    script: str
+    keep_deleted_days: int
+    keys: str  # where the keys live, e.g. a password-manager item name
+
+
 class Tier(Strict):
     desc: str
     backup: bool = True
@@ -46,6 +61,15 @@ class Tier(Strict):
     weekly: int = 0
     monthly: int = 0
     db_dumps: Literal["daily"] | None = None
+    offsite: Offsite | None = None
+
+
+class ItemOffsite(Strict):
+    """Where an item lands in the offsite copy, and how its bytes get to a readable place."""
+
+    dest: str  # path under the offsite base, e.g. tier2/wiki
+    source: str | None = None  # readable path to copy from; defaults to the item's ref (path items only)
+    producer: str | None = None  # script that writes `source` when it is not the item's own data
 
 
 class DataItem(Strict):
@@ -53,8 +77,9 @@ class DataItem(Strict):
     kind: DataKind
     ref: str
     tier: TierName | None = None  # omitted only when alias_of is set
-    backup: Literal["via-dumps"] | None = None  # excluded from file-level backup on purpose (covered by database dumps)
+    backup: Literal["via-dumps", "escrow"] | None = None  # excluded from file-level backup on purpose (covered by DB dumps, or held in offline escrow)
     alias_of: str | None = None  # "service/item": same data reached by another path; no tier of its own
+    offsite: ItemOffsite | None = None
     excludes: list[str] = Field(default_factory=list)
     host: Name | None = None  # defaults to the service's host; Inventory._hosts_are_defined checks it against Inventory.hosts
     note: str | None = None
