@@ -6,8 +6,9 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+from fehrist import cli
 from fehrist import probe as probe_module
-from fehrist.catalog import from_entities, to_entities
+from fehrist.catalog import dump_catalog, from_entities, to_entities
 from fehrist.check import run_check
 from fehrist.model import Inventory, PostgresProbe
 from fehrist.probe import ProbeError, RealProbe
@@ -16,7 +17,7 @@ from fehrist.validate import load
 from conftest import FakeProbe, config_of
 
 REQUIRED = ["annotation_prefix", "hosts", "probes",
-            "scan_host", "services_dir"]
+            "scan_host", "services_dir", "consumer_roots"]
 
 
 def test_unknown_host_on_a_service_is_refused_on_load(raw):
@@ -53,11 +54,14 @@ def test_a_missing_config_key_is_refused_on_load(inv, raw, key):
     (("probes", "postgres", "container"), ""),
     (("scan_host",), ""),
     (("services_dir",), ""),
+    (("consumer_roots",), []),
+    (("consumer_roots",), [""]),
     (("annotation_prefix",), "  "),
     (("hosts", "node1", "docker_context"), " "),
     (("probes", "postgres", "container"), "\t"),
     (("scan_host",), " "),
     (("services_dir",), "services"),
+    (("consumer_roots",), ["scripts"]),
 ])
 def test_a_blank_or_malformed_config_value_is_refused_on_load(inv, raw, path, value):
     config = config_of(raw)
@@ -114,10 +118,27 @@ def test_postgres_host_must_have_a_docker_context(raw):
 
 
 def test_a_blank_fehrist_yaml_is_refused_with_a_schema_error(inv, raw, tmp_path):
-    (tmp_path / "catalog-info.yaml").write_text(yaml.safe_dump_all(to_entities(inv), sort_keys=False))
+    (tmp_path / "catalog-info.yaml").write_text(dump_catalog(inv))
     (tmp_path / "fehrist.yaml").write_text("")
     loaded, errs = load(tmp_path / "catalog-info.yaml")
     assert loaded is None and errs == ["schema: fehrist.yaml must be a mapping of config keys"]
+
+
+def _cli(tmp_path, inv, raw):
+    (tmp_path / "catalog-info.yaml").write_text(dump_catalog(inv))
+    (tmp_path / "fehrist.yaml").write_text(yaml.safe_dump(config_of(raw)))
+    return ["-i", str(tmp_path / "catalog-info.yaml")]
+
+
+def test_check_reports_a_consumer_root_that_is_not_a_directory(raw, tmp_path, monkeypatch, capsys):
+    missing = tmp_path / "gone"
+    raw["consumer_roots"] = [str(tmp_path), str(missing)]
+    inv = Inventory.model_validate(raw)
+    monkeypatch.setattr(cli, "run_check", lambda inv, probe: [])
+    monkeypatch.setattr(cli.RealProbe, "for_inventory", lambda inv: None)
+    assert cli.main([*_cli(tmp_path, inv, raw), "check", "--consumers"]) == 1
+    out = capsys.readouterr().out
+    assert f"{missing}: consumer root is not a directory" in out and "1 drift finding(s)" in out
 
 
 def test_compose_dirs_refuses_a_missing_services_dir(tmp_path):
@@ -138,12 +159,13 @@ def test_check_reports_a_missing_services_dir_as_unreadable(inv, tmp_path):
 
 
 
-def test_annotation_prefix_names_the_status_key(raw):
+def test_annotation_prefix_names_the_keys_and_the_header(raw):
     raw["annotation_prefix"] = "acme.test"
     raw["services"][0]["status"] = "dormant"
     inv = Inventory.model_validate(raw)
     web = next(d for d in to_entities(inv) if d["metadata"]["name"] == "web")
     assert web["metadata"]["annotations"] == {"acme.test/status": "dormant"}
+    assert "annotation acme.test/status." in dump_catalog(inv)
     back, errs = from_entities(to_entities(inv), config_of(raw))
     assert back is not None and errs == [] and back.services[0].status == "dormant"
 

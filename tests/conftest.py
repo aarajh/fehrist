@@ -24,6 +24,7 @@ def base_inventory() -> dict:
         "probes": {"proxmox_ssh": "pve1", "postgres": {"host": "node1", "container": "pg-main"}},
         "scan_host": "node1",
         "services_dir": "/srv/compose",
+        "consumer_roots": ["/srv/scripts"],
         "scan_roots": ["/mnt/a"],
         "systems": [
             {"name": "app", "owner": "me", "purpose": "the app"},

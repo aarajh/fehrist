@@ -7,6 +7,7 @@ from pathlib import Path
 import yaml
 
 from .catalog import from_entities
+from .contract import _hostname as _dns_name
 from .model import STATUS_RANK, Inventory, item_host
 
 
@@ -62,6 +63,14 @@ def problems(inv: Inventory) -> list[str]:
                 out.append(f"{s.name}/{i.name}: tier {i.tier} not defined in tiers")
         if s.kind in ("vm", "lxc") and s.host not in pve_hosts and not s.source.startswith(("libvirt:", "qemu:")):
             out.append(f"{s.name}: qm VM must be on host {' or '.join(pve_hosts)}")
+    claims: dict[str, set[str]] = {}
+    for s in inv.services:
+        host = _dns_name(s.url)
+        if host and inv.status_of(s) != "retired":
+            claims.setdefault(host, set()).add(s.host)
+    for host, targets in sorted(claims.items()):
+        if len(targets) > 1:
+            out.append(f"url host {host} is claimed with different target hosts: {sorted(targets)}")
     items = {f"{s.name}/{i.name}": i for s in inv.services for i in s.data}
     for s in inv.services:
         for i in s.data:

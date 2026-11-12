@@ -25,6 +25,20 @@ def status_key(prefix: str) -> str:
     return f"{prefix}/status"
 
 
+def header(prefix: str) -> str:
+    return (
+        "# fehrist catalog: System, Component and Resource entities. fehrist keys are under spec.fehrist;\n"
+        f"# a status override is annotation {status_key(prefix)}. spec.lifecycle is derived: run `fehrist fmt`.\n"
+    )
+
+
+def dump_catalog(inv: Inventory) -> str:
+    """Canonical text of the entity file; spec.lifecycle comes from the effective status."""
+    import yaml
+
+    return header(inv.annotation_prefix) + yaml.safe_dump_all(to_entities(inv), sort_keys=False, width=120, explicit_start=True)
+
+
 def _ref(kind: str, name: str) -> str:
     return f"{kind}:{name}"
 

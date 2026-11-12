@@ -116,6 +116,7 @@ class Inventory(Strict):
     # which only says how to reach a daemon.
     scan_host: Name
     services_dir: AbsPath  # holds one `<name>/docker-compose.yml` per compose component; its last segment prefixes component `source` paths
+    consumer_roots: list[AbsPath] = Field(min_length=1)  # trees `check --consumers` searches for direct reads of the fehrist files
     scan_roots: list[str] = Field(default_factory=list)
     systems: list[System]
     services: list[Service]

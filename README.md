@@ -22,7 +22,7 @@ A component's `spec.fehrist` takes these keys. `host` names a key of `hosts` in 
 
 Each `data` item has a `name`, a `kind` (`volume`, `path`, `pgdb`, `vm-disk` or `dataset`), a `ref` and a `tier` from `T1` (most precious) to `T5` (no backup). `backup: via-dumps` leaves an item out of file-level backups because database dumps cover it. `alias_of: service/item` marks a second path to the same data and `excludes` lists paths to skip.
 
-Status is `live`, `dormant` or `retired`. A component inherits its system's status unless the annotation `<annotation_prefix>/status` overrides it. `spec.lifecycle` must agree with the effective status (`production` for live, `experimental` for dormant, `deprecated` for retired), and `validate` refuses a mismatch.
+Status is `live`, `dormant` or `retired`. A component inherits its system's status unless the annotation `<annotation_prefix>/status` overrides it, so retiring a system is one edit followed by `fehrist fmt`, which rewrites the derived `spec.lifecycle` fields.
 
 ## fehrist.yaml
 
@@ -32,17 +32,27 @@ Every key below is required except `scan_roots`, and fehrist refuses a blank val
 - `hosts`: every host a component or data item may name, in the order the backup list renders them. A host has an optional `docker_context` (the `docker --context` that reaches its daemon, or `local` for the default one) and a `proxmox` flag for nodes that host `vm` and `lxc` components.
 - `probes`: `proxmox_ssh` names the Proxmox host `check` reaches over ssh, and `postgres` names the host and container whose databases it lists.
 - `scan_host`, `services_dir`, `scan_roots`: the host `check` runs on, the directory with one `<name>/docker-compose.yml` per compose component, and the directories whose children `check` expects to find catalogued.
+- `consumer_roots`: the trees `check --consumers` searches for scripts that read the catalog directly.
 - `tiers` and `anonymous_volumes_tier`: `T1` to `T5`, each with a `desc`, retention counts (`daily`, `weekly`, `monthly`), `backup: false` for no backup, and `db_dumps: daily` for tiers that also dump databases.
 
 ## Commands
 
     fehrist validate                  # schema, unique names, references that resolve
+    fehrist fmt [--check]             # derive spec.lifecycle and canonicalise the file
+    fehrist render all [--check]      # write rendered/ beside the catalog, or check it is current
     fehrist render backup|table|systems [--live]
-    fehrist check                     # compare with the live hosts; exit 1 on drift
+    fehrist check [--consumers]       # compare with the live hosts; exit 1 on drift
 
 `render backup`, `render table` and `render systems` print the backup lists as JSON, the services table as Markdown and a Markdown view per system. `--live` adds the names of the running containers to the last one.
 
-`validate` exits 2 when the catalog is invalid.
+`validate` and `fmt` exit 2 when the catalog is invalid.
+
+## The render contract
+
+Other tools should read `rendered/` or call the CLI instead of parsing the catalog. `fehrist render all` writes `backup-lists.v1.json`, `systems.v1.json`, `dns.v1.json` and `services.v1.md`. Each JSON file carries a `schema_version` that matches its file name.
+
+A file named `*.vN.*` is never edited in shape. When a shape has to change, fehrist adds a new version and keeps the old file for readers that have not moved. `fehrist check --consumers` lists scripts under `consumer_roots` that read the catalog directly.
+
 
 ## How check works
 
@@ -50,11 +60,11 @@ Every key below is required except `scan_roots`, and fehrist refuses a blank val
 
 It needs several things to be reachable. For every host with a `docker_context` it runs `docker ps -a` and `docker volume ls` with that context. It runs `ssh -o BatchMode=yes <proxmox_ssh> sudo qm list`, so that host needs key login and passwordless `sudo qm`. It runs `psql` inside the configured Postgres container through `docker exec`, using the `POSTGRES_USER` variable of that container. It lists the `scan_roots` and `services_dir` on the machine it runs on.
 
-A source it cannot read becomes an `unreadable` finding, never a guess. The other finding codes are `uncatalogued`, `missing`, `not-running`, `retired-present`, `mounted-by-live`, `no-tier`, `duplicate-path` and `alias-mismatch`.
+A source it cannot read becomes an `unreadable` finding, never a guess. The other finding codes are `uncatalogued`, `missing`, `not-running`, `retired-present`, `mounted-by-live`, `no-tier`, `duplicate-path`, `alias-mismatch` and `direct-read`.
 
 ## Limits
 
-The probes assume Docker, Proxmox and Postgres in a container. For another stack you can still use the catalog, `validate` and the `render` commands, but `check` will report those sources as unreadable.
+The probes assume Docker, Proxmox and Postgres in a container. For another stack you can still use the catalog, `validate` and the rendered files, but `check` will report those sources as unreadable.
 
 fehrist does not deploy anything, hold secrets, or record sizes, versions or ports.
 
