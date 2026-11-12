@@ -12,12 +12,13 @@ from fehrist.catalog import dump_catalog, from_entities, to_entities
 from fehrist.check import run_check
 from fehrist.model import Inventory, PostgresProbe
 from fehrist.probe import ProbeError, RealProbe
+from fehrist.readme import BEGIN, END
 from fehrist.validate import load
 
 from conftest import FakeProbe, config_of
 
 REQUIRED = ["annotation_prefix", "hosts", "probes",
-            "scan_host", "services_dir", "consumer_roots"]
+            "scan_host", "services_dir", "consumer_roots", "readme"]
 
 
 def test_unknown_host_on_a_service_is_refused_on_load(raw):
@@ -54,6 +55,7 @@ def test_a_missing_config_key_is_refused_on_load(inv, raw, key):
     (("probes", "postgres", "container"), ""),
     (("scan_host",), ""),
     (("services_dir",), ""),
+    (("readme",), ""),
     (("consumer_roots",), []),
     (("consumer_roots",), [""]),
     (("annotation_prefix",), "  "),
@@ -61,6 +63,7 @@ def test_a_missing_config_key_is_refused_on_load(inv, raw, key):
     (("probes", "postgres", "container"), "\t"),
     (("scan_host",), " "),
     (("services_dir",), "services"),
+    (("readme",), "~other/README.md"),
     (("consumer_roots",), ["scripts"]),
 ])
 def test_a_blank_or_malformed_config_value_is_refused_on_load(inv, raw, path, value):
@@ -157,6 +160,16 @@ def test_check_reports_a_missing_services_dir_as_unreadable(inv, tmp_path):
     assert "gone" in next(f.msg for f in findings if f.code == "unreadable")
 
 
+def test_render_readme_falls_back_to_the_readme_config_key(raw, tmp_path, capsys):
+    readme = tmp_path / "README.md"
+    readme.write_text(f"intro\n{BEGIN}\nold\n{END}\n")
+    raw["readme"] = str(readme)
+    inv = Inventory.model_validate(raw)
+    args = _cli(tmp_path, inv, raw)
+    assert cli.main([*args, "render", "readme", "--check"]) == 1
+    assert f"{readme} is stale" in capsys.readouterr().err
+    assert cli.main([*args, "render", "readme"]) == 0
+    assert cli.main([*args, "render", "readme", "--check"]) == 0
 
 
 def test_annotation_prefix_names_the_keys_and_the_header(raw):

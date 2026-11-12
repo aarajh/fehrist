@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -62,6 +62,46 @@ class DataItem(Strict):
         return self
 
 
+DRIFT_SHARED = ("repo_root", "source_paths", "schema_name", "alembic_dir", "database")
+
+
+class DriftContainer(Strict):
+    """One container a deploy drift check judges. Unset build fields inherit from the component's Drift;
+    an explicit null overrides the inherited value with None."""
+
+    name: str
+    container: str | None = None  # defaults to name
+    repo_root: str | None = None  # "~" expands to the consumer's home
+    source_paths: list[str] | None = None
+    schema_name: str | None = Field(default=None, alias="schema")
+    alembic_dir: str | None = None
+    database: str | None = None
+    order: int = 0
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+
+class Drift(Strict):
+    containers: list[DriftContainer] = Field(default_factory=list)
+    # Defaults shared by all containers of this component (each container may override).
+    repo_root: str | None = None
+    source_paths: list[str] | None = None
+    schema_name: str | None = Field(default=None, alias="schema")
+    alembic_dir: str | None = None
+    database: str | None = None
+    persistent: bool = False  # long-running systemd --user unit to watch (the unit is the component's source)
+    expected_disabled: str | None = None  # reason a disabled unit is the healthy reading
+    order: int = 0
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    def resolved(self, c: DriftContainer) -> dict[str, Any]:
+        """The container's effective fields: its own if set (even to null), else the shared default."""
+        out = {k: (getattr(c, k) if k in c.model_fields_set else getattr(self, k)) for k in DRIFT_SHARED}
+        out["name"], out["container"] = c.name, c.container or c.name
+        return out
+
+
 class System(Strict):
     """A product or capability; groups components. Status flows down to components."""
 
@@ -69,6 +109,7 @@ class System(Strict):
     owner: str
     purpose: str
     status: Status = "live"
+    depends_on: list[str] = Field(default_factory=list)  # other systems; expands to their components
 
 
 class Service(Strict):
@@ -88,6 +129,8 @@ class Service(Strict):
     status: Status | None = None  # None: inherit the system's status
     on_demand: bool = False  # live but not expected to be running
     depends_on: list[str] = Field(default_factory=list)
+    drift: Drift | None = None
+    notes: str | None = None  # operational knowledge that is not a fact owned elsewhere
     data: list[DataItem] = Field(default_factory=list)
 
 
@@ -117,6 +160,7 @@ class Inventory(Strict):
     scan_host: Name
     services_dir: AbsPath  # holds one `<name>/docker-compose.yml` per compose component; its last segment prefixes component `source` paths
     consumer_roots: list[AbsPath] = Field(min_length=1)  # trees `check --consumers` searches for direct reads of the fehrist files
+    readme: AbsPath  # file whose marked block `render readme` refreshes
     scan_roots: list[str] = Field(default_factory=list)
     systems: list[System]
     services: list[Service]
@@ -137,6 +181,14 @@ class Inventory(Strict):
         if bad:
             raise ValueError("; ".join(bad))
         return self
+
+    def effective_depends_on(self, svc: Service) -> list[str]:
+        """Own dependencies plus every component of the systems its system depends on."""
+        sysm = next((s for s in self.systems if s.name == svc.system), None)
+        out = list(svc.depends_on)
+        for dep in sysm.depends_on if sysm else []:
+            out += [c.name for c in self.services if c.system == dep and c.name != svc.name]
+        return list(dict.fromkeys(out))
 
     def docker_contexts(self) -> dict[str, str | None]:
         """Docker hosts mapped to their `--context` (None for the local daemon), in config order."""

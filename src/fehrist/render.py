@@ -55,6 +55,19 @@ def services_table(inv: Inventory) -> str:
     return "\n".join(rows) + "\n"
 
 
+def notes_md(inv: Inventory) -> str:
+    """Per-component operational notes, grouped by system."""
+    out: list[str] = ["### Notes", ""]
+    for sysm in sorted(inv.systems, key=lambda x: x.name):
+        comps = sorted((s for s in inv.services if s.system == sysm.name and s.notes), key=lambda s: s.name)
+        if not comps:
+            continue
+        out += [f"#### {sysm.name}", ""]
+        for s in comps:
+            out += [f"- **{s.name}**: {s.notes}", ""]
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
 def systems_view(inv: Inventory, probe: Probe | None = None) -> str:
     """Per-system markdown: components, their containers (with a probe) and data tiers."""
     containers: dict[tuple[str, str], list[str]] = {}
@@ -67,7 +80,8 @@ def systems_view(inv: Inventory, probe: Probe | None = None) -> str:
                 pass
     out: list[str] = []
     for sysm in sorted(inv.systems, key=lambda x: x.name):
-        out.append(f"## {sysm.name} ({sysm.status})\n\n{sysm.purpose}. Owner: {sysm.owner}.\n")
+        deps = f" Depends on systems: {', '.join(sysm.depends_on)}." if sysm.depends_on else ""
+        out.append(f"## {sysm.name} ({sysm.status})\n\n{sysm.purpose}. Owner: {sysm.owner}.{deps}\n")
         out.append("| Component | Role | Host | Status | Containers | Data (tier) |\n|---|---|---|---|---|---|")
         for s in sorted((x for x in inv.services if x.system == sysm.name), key=lambda x: x.name):
             names = sorted({n for k in [s.name, *s.aliases] for n in containers.get((s.host, k), [])})

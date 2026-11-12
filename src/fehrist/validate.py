@@ -38,6 +38,12 @@ def problems(inv: Inventory) -> list[str]:
     used = {s.system for s in inv.services}
     for n in sorted(set(systems) - used):
         out.append(f"system {n} has no components")
+    for x in inv.systems:
+        for d in x.depends_on:
+            if d not in systems:
+                out.append(f"system {x.name}: depends_on {d!r} does not resolve")
+            if d == x.name:
+                out.append(f"system {x.name}: depends on itself")
     for s in inv.services:
         sysm = systems.get(s.system)
         if sysm is None:
@@ -53,6 +59,15 @@ def problems(inv: Inventory) -> list[str]:
                 out.append(f"{s.name}: depends_on {d!r} does not resolve")
             if d == s.name:
                 out.append(f"{s.name}: depends on itself")
+        if s.drift and (s.drift.persistent or s.drift.expected_disabled) and s.kind != "systemd":
+            out.append(f"{s.name}: drift.persistent/expected_disabled only apply to systemd components")
+        if s.drift:
+            for c in s.drift.containers:
+                r = s.drift.resolved(c)
+                if not r["repo_root"] or r["source_paths"] is None:
+                    out.append(f"{s.name}/{c.name}: drift needs repo_root and source_paths (own or shared)")
+        if s.drift and s.drift.containers and s.kind != "compose":
+            out.append(f"{s.name}: drift.containers only applies to compose components")
         for n, count in Counter(i.name for i in s.data).items():
             if count > 1:
                 out.append(f"{s.name}: duplicate data item name {n}")

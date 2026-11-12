@@ -17,7 +17,7 @@ FROM_LIFECYCLE = {v: k for k, v in LIFECYCLE.items()}
 RESOURCE_ROLES = {"db": "database", "cache": "cache", "vm": "virtual-machine", "storage": "storage"}
 COMPONENT_TYPES = {"app": "service", "api": "service", "frontend": "website", "worker": "worker",
                    "proxy": "service", "monitor": "service", "tool": "tool", "ci": "ci", "backup-copy": "backup", "key-server": "service", "host": "host", "other": "other"}
-FEHRIST_KEYS = {"host", "kind", "source", "exposure", "role", "aliases", "on_demand", "data"}
+FEHRIST_KEYS = {"host", "kind", "source", "exposure", "role", "aliases", "on_demand", "drift", "notes", "data"}
 
 
 def status_key(prefix: str) -> str:
@@ -51,7 +51,10 @@ def to_entities(inv: Inventory) -> list[dict[str, Any]]:
         meta: dict[str, Any] = {"name": sysm.name, "description": sysm.purpose}
         if sysm.status != "live":
             meta["annotations"] = {status_ann: sysm.status}
-        docs.append({"apiVersion": API, "kind": "System", "metadata": meta, "spec": {"owner": sysm.owner}})
+        sys_spec: dict[str, Any] = {"owner": sysm.owner}
+        if sysm.depends_on:
+            sys_spec["fehrist"] = {"dependsOn": [_ref("system", d) for d in sysm.depends_on]}
+        docs.append({"apiVersion": API, "kind": "System", "metadata": meta, "spec": sys_spec})
     for s in inv.services:
         is_res = kinds[s.name] == "resource"
         role = s.role or "other"
@@ -78,6 +81,10 @@ def to_entities(inv: Inventory) -> list[dict[str, Any]]:
             fe["aliases"] = s.aliases
         if s.on_demand:
             fe["on_demand"] = True
+        if s.notes:
+            fe["notes"] = s.notes
+        if s.drift:
+            fe["drift"] = s.drift.model_dump(exclude_unset=True, by_alias=True)
         if s.data:
             fe["data"] = [i.model_dump(exclude_none=True, exclude_defaults=True) | {"name": i.name, "kind": i.kind, "ref": i.ref}
                           for i in s.data]
@@ -120,9 +127,10 @@ def from_entities(docs: list[dict[str, Any]], config: dict[str, Any]) -> tuple[I
         status = ann.get(status_ann)
         if kind == "System":
             sfe = dict(spec.get("fehrist") or {})
-            if sfe:
-                errs.append(f"{where}: unknown spec.fehrist keys {sorted(sfe)}")
+            if set(sfe) - {"dependsOn"}:
+                errs.append(f"{where}: unknown spec.fehrist keys {sorted(set(sfe) - {'dependsOn'})}")
             systems.append({"name": name, "owner": spec.get("owner"), "purpose": meta.get("description", ""),
+                            "depends_on": [str(r).split(":", 1)[-1].removeprefix("default/") for r in sfe.get("dependsOn", [])],
                             **({"status": status} if status else {})})
             continue
         for req in ("type", "lifecycle", "system"):

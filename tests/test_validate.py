@@ -6,6 +6,8 @@ from pydantic import ValidationError
 from fehrist.model import Inventory, highest_tier, inherited_tier
 from fehrist.validate import problems
 
+from conftest import config_of
+
 
 def test_clean_inventory_has_no_problems(inv):
     assert problems(inv) == []
@@ -142,6 +144,44 @@ def test_component_may_override_to_less_alive(raw):
 def test_component_cannot_be_more_alive_than_its_system(raw):
     raw["services"][4]["status"] = "live"  # 'old' sits in the retired system
     assert any("more alive than system gone" in p for p in problems(Inventory.model_validate(raw)))
+
+
+def _sys_dep_raw(raw):
+    raw["systems"][0]["depends_on"] = ["infra"]  # app -> infra
+    return raw
+
+
+def test_system_dependency_expands_to_components(raw):
+    i = Inventory.model_validate(_sys_dep_raw(raw))
+    web = next(s for s in i.services if s.name == "web")
+    # explicit [db] first, then every component of the infra system, de-duplicated
+    assert i.effective_depends_on(web) == ["db", "box", "store"]
+    box = next(s for s in i.services if s.name == "box")
+    assert i.effective_depends_on(box) == []  # infra depends on nothing; no reverse edge
+
+
+def test_system_depends_on_must_resolve_and_not_self(raw):
+    raw["systems"][0]["depends_on"] = ["nope", "app"]
+    ps = problems(Inventory.model_validate(raw))
+    assert any("system app: depends_on 'nope' does not resolve" in p for p in ps)
+    assert any("system app: depends on itself" in p for p in ps)
+
+
+def test_system_dependency_roundtrips_through_entities(raw):
+    from fehrist.catalog import from_entities, to_entities
+    i = Inventory.model_validate(_sys_dep_raw(raw))
+    docs = to_entities(i)
+    app = next(d for d in docs if d["kind"] == "System" and d["metadata"]["name"] == "app")
+    assert app["spec"]["fehrist"] == {"dependsOn": ["system:infra"]}
+    back, errs = from_entities(docs, config_of(raw))
+    assert errs == [] and back.model_dump() == i.model_dump()
+
+
+def test_rendered_systems_view_shows_expanded_dependencies(raw):
+    from fehrist.contract import systems_doc
+    doc = systems_doc(Inventory.model_validate(_sys_dep_raw(raw)))
+    web = doc["systems"][0]["components"][0]
+    assert web["name"] == "web" and web["depends_on"] == ["db", "box", "store"]
 
 
 def test_lxc_must_live_on_pve1_and_datasets_are_a_data_kind(raw):

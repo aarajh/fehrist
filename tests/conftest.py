@@ -25,6 +25,7 @@ def base_inventory() -> dict:
         "scan_host": "node1",
         "services_dir": "/srv/compose",
         "consumer_roots": ["/srv/scripts"],
+        "readme": "/srv/compose/README.md",
         "scan_roots": ["/mnt/a"],
         "systems": [
             {"name": "app", "owner": "me", "purpose": "the app"},

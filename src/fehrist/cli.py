@@ -11,6 +11,7 @@ from .check import Finding, run_check
 from .consumers import find_consumers
 from .contract import outputs
 from .probe import RealProbe
+from .readme import MarkerError, update_block
 from .render import backup_lists, services_table, systems_view
 from .validate import validate_file
 
@@ -32,7 +33,8 @@ def main(argv: list[str] | None = None) -> int:
     fm = sub.add_parser("fmt", help="derive spec.lifecycle from effective status and canonicalise the file")
     fm.add_argument("--check", action="store_true", help="exit 1 if the file would change")
     r = sub.add_parser("render", help="backup lists (JSON) or services table (markdown)")
-    r.add_argument("what", choices=["backup", "table", "systems", "all"])
+    r.add_argument("what", choices=["backup", "table", "systems", "all", "readme"])
+    r.add_argument("--readme", type=Path, default=None, help="readme: file with the markers (default: `readme` in fehrist.yaml)")
     r.add_argument("--check", action="store_true", help="all: exit 1 if rendered/ is stale")
     r.add_argument("--out", type=Path, help="all: output dir (default: rendered/ beside the catalog)")
     r.add_argument("--live", action="store_true", help="systems: include running container names")
@@ -69,6 +71,22 @@ def main(argv: list[str] | None = None) -> int:
             print(x)
         print(f"{len(findings)} drift finding(s)")
         return 1 if findings else 0
+    if args.what == "readme":
+        readme = args.readme or Path(inv.readme).expanduser()
+        old = readme.read_text()
+        try:
+            new = update_block(old, outputs(inv)["services.v1.md"] + "\n" + outputs(inv)["notes.v1.md"])
+        except MarkerError as e:
+            print(f"{readme}: {e}", file=sys.stderr)
+            return 2
+        if new == old:
+            return 0
+        if args.check:
+            print(f"{readme} is stale; run `fehrist render readme`", file=sys.stderr)
+            return 1
+        readme.write_text(new)
+        print(f"updated {readme}")
+        return 0
     if args.what == "all":
         out = args.out or path.parent / "rendered"
         files = outputs(inv)

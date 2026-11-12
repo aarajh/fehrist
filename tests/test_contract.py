@@ -5,7 +5,7 @@ import json
 
 import yaml
 
-from fehrist.catalog import dump_catalog
+from fehrist.catalog import dump_catalog, to_entities
 from fehrist.cli import main
 from fehrist.consumers import find_consumers
 from fehrist.contract import dns_doc, outputs, systems_doc
@@ -15,7 +15,7 @@ from conftest import config_of
 
 
 def test_output_file_names_are_the_contract(inv):
-    assert sorted(outputs(inv)) == ["backup-lists.v1.json", "dns.v1.json", "services.v1.md", "systems.v1.json"]
+    assert sorted(outputs(inv)) == ["backup-lists.v1.json", "dns.v1.json", "drift-targets.v1.json", "notes.v1.md", "services.v1.md", "systems.v1.json"]
 
 
 def test_every_json_output_carries_schema_version(inv):
@@ -149,6 +149,160 @@ def test_find_consumers_flags_outside_readers_only(tmp_path):
     (tmp_path / "scripts" / "node_modules" / "x.js").write_text("fehrist.yaml")
     hits = find_consumers([tmp_path], own)
     assert hits == [f"{tmp_path / 'scripts' / 'bad.sh'}:2"]
+
+
+# ---- drift-targets.v1
+
+def _drift_inv(raw):
+    web = raw["services"][0]
+    web["drift"] = {"containers": [
+        {"name": "web-b", "container": "web-b", "repo_root": "~/p", "source_paths": ["b"], "order": 2},
+        {"name": "web-a", "container": "web-a", "repo_root": "~/p", "source_paths": ["a", "Dockerfile"],
+         "schema": "s", "alembic_dir": "~/p/alembic/versions", "database": "d", "order": 1}]}
+    raw["services"].append({"name": "u1", "system": "app", "host": "node1", "kind": "systemd", "source": "u1.service",
+                            "exposure": "none", "owner": "me", "purpose": "unit",
+                            "drift": {"persistent": True, "order": 2}})
+    raw["services"].append({"name": "u2", "system": "app", "host": "node1", "kind": "systemd", "source": "u2.service",
+                            "exposure": "none", "owner": "me", "purpose": "unit", "status": "dormant",
+                            "drift": {"persistent": True, "expected_disabled": "paused", "order": 1}})
+    return Inventory.model_validate(raw)
+
+
+def test_drift_targets_v1_exact_shape(raw):
+    from fehrist.contract import drift_doc
+    assert drift_doc(_drift_inv(raw)) == {
+        "schema_version": 1,
+        "container_services": [
+            {"name": "web-a", "container": "web-a", "repo_root": "~/p", "source_paths": ["a", "Dockerfile"],
+             "schema": "s", "alembic_dir": "~/p/alembic/versions", "database": "d"},
+            {"name": "web-b", "container": "web-b", "repo_root": "~/p", "source_paths": ["b"],
+             "schema": None, "alembic_dir": None, "database": None}],
+        "persistent_systemd": ["u2.service", "u1.service"],
+        "expected_disabled": {"u2.service": "paused"}}
+
+
+def test_components_without_drift_block_are_not_watched(inv):
+    from fehrist.contract import drift_doc
+    assert drift_doc(inv) == {"schema_version": 1, "container_services": [], "persistent_systemd": [], "expected_disabled": {}}
+
+
+def test_drift_block_kind_rules(raw):
+    from fehrist.validate import problems
+    raw["services"][0]["drift"] = {"persistent": True}  # compose component
+    assert any("only apply to systemd" in p for p in problems(Inventory.model_validate(raw)))
+    raw["services"][0]["drift"] = None
+    raw["services"][2]["drift"] = {"containers": [{"name": "x", "container": "x", "repo_root": "~", "source_paths": []}]}
+    assert any("only applies to compose" in p for p in problems(Inventory.model_validate(raw)))
+
+
+def test_drift_block_survives_the_entity_roundtrip(raw):
+    from fehrist.catalog import from_entities
+    i = _drift_inv(raw)
+    back, errs = from_entities(to_entities(i), config_of(raw))
+    assert errs == [] and back.model_dump() == i.model_dump()
+
+
+# ---- readme block
+
+def test_update_block_replaces_only_between_markers():
+    from fehrist.readme import BEGIN, END, MarkerError, update_block
+    import pytest
+    text = f"intro\n{BEGIN}\nOLD\n{END}\noutro\n"
+    new = update_block(text, "| t |\n")
+    assert new.startswith("intro\n") and new.endswith(f"{END}\noutro\n") and "OLD" not in new and "| t |" in new
+    assert update_block(new, "| t |\n") == new  # idempotent
+    with pytest.raises(MarkerError):
+        update_block("no markers", "x")
+    with pytest.raises(MarkerError):
+        update_block(f"{BEGIN}\n{BEGIN}\n{END}", "x")
+
+
+def test_render_readme_check_fires_when_stale(inv, raw, tmp_path):
+    from fehrist.readme import BEGIN, END
+    args = _write(tmp_path, inv, raw)
+    rd = tmp_path / "README.md"
+    rd.write_text(f"keep me\n{BEGIN}\nstale\n{END}\n")
+    assert main([*args, "render", "readme", "--readme", str(rd), "--check"]) == 1
+    assert main([*args, "render", "readme", "--readme", str(rd)]) == 0
+    assert main([*args, "render", "readme", "--readme", str(rd), "--check"]) == 0
+    assert "keep me" in rd.read_text() and "| web |" in rd.read_text()
+    rd.write_text("no markers")
+    assert main([*args, "render", "readme", "--readme", str(rd)]) == 2
+
+
+# ---- notes
+
+def test_notes_v1_md_groups_by_system_and_skips_noteless(raw):
+    from fehrist.render import notes_md
+    raw["services"][0]["notes"] = "Deploy with bin/up.sh."
+    raw["services"][3]["notes"] = "Never rsync this."
+    text = notes_md(Inventory.model_validate(raw))
+    assert text == ("### Notes\n\n#### app\n\n- **web**: Deploy with bin/up.sh.\n\n"
+                    "#### infra\n\n- **store**: Never rsync this.\n")
+
+
+def test_notes_roundtrip_and_readme_block_carries_them(inv, raw, tmp_path):
+    from fehrist.catalog import from_entities
+    from fehrist.readme import BEGIN, END
+    raw["services"][0]["notes"] = "Careful."
+    i = Inventory.model_validate(raw)
+    back, errs = from_entities(to_entities(i), config_of(raw))
+    assert errs == [] and back.services[0].notes == "Careful."
+    args = _write(tmp_path, i, raw)
+    rd = tmp_path / "README.md"
+    rd.write_text(f"{BEGIN}\n{END}\n")
+    assert main([*args, "render", "readme", "--readme", str(rd)]) == 0
+    assert "- **web**: Careful." in rd.read_text()
+
+
+# ---- DRY drift blocks
+
+def _dry(raw):
+    raw["services"][0]["drift"] = {
+        "repo_root": "~/p", "source_paths": ["app", "Dockerfile"], "schema": "s", "alembic_dir": "~/p/alembic", "database": "d",
+        "containers": [
+            {"name": "api", "order": 1},
+            {"name": "mcp", "container": "web-mcp", "order": 2},
+            {"name": "fe", "order": 3, "source_paths": ["frontend"], "schema": None, "alembic_dir": None, "database": None}]}
+    return Inventory.model_validate(raw)
+
+
+def test_containers_inherit_shared_fields_and_override_only_what_differs(raw):
+    from fehrist.contract import drift_doc
+    cs = {c["name"]: c for c in drift_doc(_dry(raw))["container_services"]}
+    assert cs["api"] == {"name": "api", "container": "api", "repo_root": "~/p", "source_paths": ["app", "Dockerfile"],
+                         "schema": "s", "alembic_dir": "~/p/alembic", "database": "d"}
+    assert cs["mcp"]["container"] == "web-mcp" and cs["mcp"]["schema"] == "s"
+    # explicit null beats the inherited value; an unset field does not
+    assert cs["fe"]["source_paths"] == ["frontend"] and cs["fe"]["schema"] is None
+    assert cs["fe"]["alembic_dir"] is None and cs["fe"]["database"] is None and cs["fe"]["repo_root"] == "~/p"
+
+
+def test_dry_and_expanded_forms_render_identically(raw):
+    from fehrist.contract import drift_doc
+    dry = drift_doc(_dry(raw))
+    raw["services"][0]["drift"] = {"containers": [
+        {"name": c["name"], "container": c["container"], "repo_root": c["repo_root"], "source_paths": c["source_paths"],
+         "schema": c["schema"], "alembic_dir": c["alembic_dir"], "database": c["database"], "order": i}
+        for i, c in enumerate(dry["container_services"], 1)]}
+    assert drift_doc(Inventory.model_validate(raw)) == dry
+
+
+def test_drift_without_repo_root_or_source_paths_is_invalid(raw):
+    from fehrist.validate import problems
+    raw["services"][0]["drift"] = {"containers": [{"name": "x"}]}
+    assert any("needs repo_root and source_paths" in p for p in problems(Inventory.model_validate(raw)))
+
+
+def test_explicit_null_survives_the_entity_roundtrip(raw):
+    from fehrist.catalog import from_entities
+    i = _dry(raw)
+    docs = to_entities(i)
+    web = next(d for d in docs if d["metadata"]["name"] == "web")
+    fe = next(c for c in web["spec"]["fehrist"]["drift"]["containers"] if c["name"] == "fe")
+    assert fe["schema"] is None and "repo_root" not in fe  # null kept, inherited field not repeated
+    back, errs = from_entities(docs, config_of(raw))
+    assert errs == [] and back.model_dump() == i.model_dump()
 
 
 def test_find_consumers_ignores_terraform_module_cache_repo_copies_and_markdown(tmp_path):
