@@ -43,11 +43,19 @@ def dns_doc(inv: Inventory) -> dict[str, Any]:
     """Non-retired components with a URL: one entry per DNS name (several components may share a host on different ports);
     `component` is the first claimant by name. validate rejects claimants that disagree."""
     entries: dict[str, dict[str, Any]] = {}
+    public = {h for x in inv.services for h in x.public_hostnames}  # those live in tunnel.v1
     for s in sorted(inv.services, key=lambda x: x.name):
         name = _hostname(s.url)
-        if name and inv.status_of(s) != "retired":  # dormant means keep as is
+        if name and inv.status_of(s) != "retired" and name not in public:  # dormant means keep as is
             entries.setdefault(name, {"name": name, "component": s.name, "target_host": s.host, "exposure": s.exposure})
     return {"schema_version": SCHEMA_VERSION, "entries": sorted(entries.values(), key=lambda e: e["name"])}
+
+
+def tunnel_doc(inv: Inventory) -> dict[str, Any]:
+    """tunnel.v1: one ingress rule per public hostname of every non-retired public component, all to the tunnel's service."""
+    rules = [{"hostname": h, "component": s.name, "service": inv.tunnel.ingress_service}
+             for s in inv.services if s.exposure == "public" and inv.status_of(s) != "retired" for h in s.public_hostnames]
+    return {"schema_version": SCHEMA_VERSION, "ingress": sorted(rules, key=lambda r: r["hostname"])}
 
 
 def drift_doc(inv: Inventory) -> dict[str, Any]:
@@ -84,4 +92,5 @@ def outputs(inv: Inventory) -> dict[str, str]:
         "notes.v1.md": notes_md(inv),
         "dns.v1.json": _json(dns_doc(inv)),
         "drift-targets.v1.json": _json(drift_doc(inv)),
+        "tunnel.v1.json": _json(tunnel_doc(inv)),
     }

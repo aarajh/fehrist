@@ -1,14 +1,17 @@
 """Inventory validation beyond what the pydantic schema enforces."""
 from __future__ import annotations
 
+import re
 from collections import Counter
 from pathlib import Path
 
 import yaml
 
-from .catalog import from_entities
+from .catalog import annotation_keys, from_entities
 from .contract import _hostname as _dns_name
 from .model import STATUS_RANK, Inventory, item_host
+
+APPROVED = re.compile(r"^\S+ \d{4}-\d{2}-\d{2}")
 
 
 def load(path: Path) -> tuple[Inventory | None, list[str]]:
@@ -26,6 +29,7 @@ def problems(inv: Inventory) -> list[str]:
         if tier not in inv.tiers:
             out.append(f"tier {tier} is not defined")
     pve_hosts = [h for h, c in inv.hosts.items() if c.proxmox]
+    approved_ann = annotation_keys(inv.annotation_prefix)[1]
     names = [s.name for s in inv.services]
     for n, count in Counter(names).items():
         if count > 1:
@@ -59,6 +63,13 @@ def problems(inv: Inventory) -> list[str]:
                 out.append(f"{s.name}: depends_on {d!r} does not resolve")
             if d == s.name:
                 out.append(f"{s.name}: depends on itself")
+        if s.exposure == "public":
+            if not s.public_approved or not APPROVED.match(s.public_approved):
+                out.append(f"{s.name}: public component needs annotation {approved_ann}: '<who> <YYYY-MM-DD> ...'")
+            if not s.public_hostnames:
+                out.append(f"{s.name}: public component needs spec.fehrist.public_hostnames")
+        elif s.public_hostnames:
+            out.append(f"{s.name}: public_hostnames only apply to exposure public")
         if s.drift and (s.drift.persistent or s.drift.expected_disabled) and s.kind != "systemd":
             out.append(f"{s.name}: drift.persistent/expected_disabled only apply to systemd components")
         if s.drift:
@@ -78,10 +89,14 @@ def problems(inv: Inventory) -> list[str]:
                 out.append(f"{s.name}/{i.name}: tier {i.tier} not defined in tiers")
         if s.kind in ("vm", "lxc") and s.host not in pve_hosts and not s.source.startswith(("libvirt:", "qemu:")):
             out.append(f"{s.name}: qm VM must be on host {' or '.join(pve_hosts)}")
+    hosts = Counter(h for s in inv.services for h in s.public_hostnames)
+    for h, count in hosts.items():
+        if count > 1:
+            out.append(f"public hostname {h} claimed by more than one component")
     claims: dict[str, set[str]] = {}
     for s in inv.services:
         host = _dns_name(s.url)
-        if host and inv.status_of(s) != "retired":
+        if host and inv.status_of(s) != "retired" and host not in {h for x in inv.services for h in x.public_hostnames}:
             claims.setdefault(host, set()).add(s.host)
     for host, targets in sorted(claims.items()):
         if len(targets) > 1:

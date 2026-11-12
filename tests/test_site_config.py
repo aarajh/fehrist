@@ -17,7 +17,7 @@ from fehrist.validate import load
 
 from conftest import FakeProbe, config_of
 
-REQUIRED = ["annotation_prefix", "hosts", "probes",
+REQUIRED = ["annotation_prefix", "hosts", "probes", "dns", "tunnel", "tunnel_state_dir",
             "scan_host", "services_dir", "consumer_roots", "readme"]
 
 
@@ -53,6 +53,10 @@ def test_a_missing_config_key_is_refused_on_load(inv, raw, key):
     (("hosts", "node1", "docker_context"), ""),
     (("probes", "proxmox_ssh"), ""),
     (("probes", "postgres", "container"), ""),
+    (("dns", "zone"), ""),
+    (("dns", "resolver"), ""),
+    (("dns", "state"), ""),
+    (("tunnel_state_dir",), ""),
     (("scan_host",), ""),
     (("services_dir",), ""),
     (("readme",), ""),
@@ -61,7 +65,11 @@ def test_a_missing_config_key_is_refused_on_load(inv, raw, key):
     (("annotation_prefix",), "  "),
     (("hosts", "node1", "docker_context"), " "),
     (("probes", "postgres", "container"), "\t"),
+    (("dns", "resolver"), " "),
     (("scan_host",), " "),
+    (("dns", "zone"), "lab.example.internal"),
+    (("dns", "state"), "terraform.tfstate"),
+    (("tunnel_state_dir",), "infra/tunnels"),
     (("services_dir",), "services"),
     (("readme",), "~other/README.md"),
     (("consumer_roots",), ["scripts"]),
@@ -138,6 +146,7 @@ def test_check_reports_a_consumer_root_that_is_not_a_directory(raw, tmp_path, mo
     raw["consumer_roots"] = [str(tmp_path), str(missing)]
     inv = Inventory.model_validate(raw)
     monkeypatch.setattr(cli, "run_check", lambda inv, probe: [])
+    monkeypatch.setattr(cli, "run_net_check", lambda *a: [])
     monkeypatch.setattr(cli.RealProbe, "for_inventory", lambda inv: None)
     assert cli.main([*_cli(tmp_path, inv, raw), "check", "--consumers"]) == 1
     out = capsys.readouterr().out
@@ -183,18 +192,18 @@ def test_annotation_prefix_names_the_keys_and_the_header(raw):
     assert back is not None and errs == [] and back.services[0].status == "dormant"
 
 
-
-def test_an_annotation_under_another_prefix_is_ignored_not_refused(raw):
+@pytest.mark.parametrize("field,suffix", [("status", "status"), ("public_approved", "public-approved")])
+def test_an_annotation_under_another_prefix_is_ignored_not_refused(raw, field, suffix):
     raw["annotation_prefix"] = "acme.test"
-    raw["services"][0]["status"] = "dormant"
+    raw["services"][0][field] = "dormant" if field == "status" else "me 2026-01-01"
     config = config_of(raw)
     config["annotation_prefix"] = "other.test"
     loaded, errs = from_entities(to_entities(Inventory.model_validate(raw)), config)
     assert not any("annotation" in e for e in errs)
-    assert loaded is not None and loaded.services[0].status is None
+    assert loaded is not None and getattr(loaded.services[0], field) is None
 
 
-@pytest.mark.parametrize("typo", ["fehrist.example.com/stauts", "fehrist.example.com/Status"])
+@pytest.mark.parametrize("typo", ["fehrist.example.com/stauts", "fehrist.example.com/public_approved"])
 def test_a_misspelt_annotation_under_the_configured_prefix_is_refused_not_dropped(inv, raw, typo):
     docs = to_entities(inv)
     next(d for d in docs if d["metadata"]["name"] == "web")["metadata"]["annotations"] = {typo: "dormant"}

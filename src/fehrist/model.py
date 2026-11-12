@@ -14,6 +14,12 @@ def _absolute_or_home(v: str) -> str:
     return v
 
 
+def _dot_suffix(v: str) -> str:
+    if not v.startswith("."):  # a zone without the dot would also match names that merely end in its letters
+        raise ValueError(f"{v!r} must start with '.'")
+    return v
+
+
 NAME = re.compile(r"^[A-Za-z0-9]([-_.A-Za-z0-9]{0,61}[A-Za-z0-9])?$")
 NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]  # a config value that is present but blank is a mistake, not a default
 # Hosts, docker contexts and container names reach `ssh` and `docker` as arguments, so a leading `-` would read as an option.
@@ -112,6 +118,12 @@ class System(Strict):
     depends_on: list[str] = Field(default_factory=list)  # other systems; expands to their components
 
 
+class Tunnel(Strict):
+    """The tunnel that serves every public hostname. Its connector forwards every ingress rule to one service URL."""
+
+    ingress_service: str
+
+
 class Service(Strict):
     """A component of a system (one service entry)."""
 
@@ -130,6 +142,8 @@ class Service(Strict):
     on_demand: bool = False  # live but not expected to be running
     depends_on: list[str] = Field(default_factory=list)
     drift: Drift | None = None
+    public_hostnames: list[str] = Field(default_factory=list)  # exposure public only; served by a tunnel
+    public_approved: str | None = None  # "<who> <date>": required for exposure public (annotation public-approved)
     notes: str | None = None  # operational knowledge that is not a fact owned elsewhere
     data: list[DataItem] = Field(default_factory=list)
 
@@ -149,12 +163,21 @@ class Probes(Strict):
     postgres: PostgresProbe
 
 
+class Dns(Strict):
+    zone: Annotated[NonEmpty, AfterValidator(_dot_suffix)]  # suffix of the names `check` compares against the resolver's host overrides
+    resolver: NonEmpty  # the resolver's name in findings
+    state: AbsPath  # terraform state file that lists its host overrides
+
+
 class Inventory(Strict):
     tiers: dict[TierName, Tier]
     anonymous_volumes_tier: TierName
-    annotation_prefix: NonEmpty  # annotation namespace for fehrist's keys: `<prefix>/status`
+    annotation_prefix: NonEmpty  # annotation namespace for fehrist's keys: `<prefix>/status`, `<prefix>/public-approved`
     hosts: dict[Name, HostConfig] = Field(min_length=1)  # insertion order is the order hosts render in
     probes: Probes
+    dns: Dns
+    tunnel: Tunnel
+    tunnel_state_dir: AbsPath  # terraform root whose state holds the live tunnel config
     # The host `check` runs on: its filesystem and compose dirs are the ones it scans. Independent of docker_context,
     # which only says how to reach a daemon.
     scan_host: Name

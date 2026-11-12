@@ -10,6 +10,7 @@ from .catalog import dump_catalog
 from .check import Finding, run_check
 from .consumers import find_consumers
 from .contract import outputs
+from .netcheck import run_net_check
 from .probe import RealProbe
 from .readme import MarkerError, update_block
 from .render import backup_lists, services_table, systems_view
@@ -62,6 +63,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "check":
         findings = run_check(inv, RealProbe.for_inventory(inv))
+        findings += run_net_check(inv, Path(inv.dns.state).expanduser(), Path(inv.tunnel_state_dir).expanduser())
         if args.consumers:
             roots = [Path(r).expanduser() for r in inv.consumer_roots]
             findings += [Finding("unreadable", str(r), "consumer root is not a directory") for r in roots if not r.is_dir()]

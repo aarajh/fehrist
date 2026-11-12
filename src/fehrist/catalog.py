@@ -17,18 +17,18 @@ FROM_LIFECYCLE = {v: k for k, v in LIFECYCLE.items()}
 RESOURCE_ROLES = {"db": "database", "cache": "cache", "vm": "virtual-machine", "storage": "storage"}
 COMPONENT_TYPES = {"app": "service", "api": "service", "frontend": "website", "worker": "worker",
                    "proxy": "service", "monitor": "service", "tool": "tool", "ci": "ci", "backup-copy": "backup", "key-server": "service", "host": "host", "other": "other"}
-FEHRIST_KEYS = {"host", "kind", "source", "exposure", "role", "aliases", "on_demand", "drift", "notes", "data"}
+FEHRIST_KEYS = {"host", "kind", "source", "exposure", "role", "aliases", "on_demand", "drift", "notes", "public_hostnames", "data"}
 
 
-def status_key(prefix: str) -> str:
-    """The annotation key that overrides a status, under `prefix`."""
-    return f"{prefix}/status"
+def annotation_keys(prefix: str) -> tuple[str, str]:
+    """The status and public-approved annotation keys under `prefix`."""
+    return f"{prefix}/status", f"{prefix}/public-approved"
 
 
 def header(prefix: str) -> str:
     return (
         "# fehrist catalog: System, Component and Resource entities. fehrist keys are under spec.fehrist;\n"
-        f"# a status override is annotation {status_key(prefix)}. spec.lifecycle is derived: run `fehrist fmt`.\n"
+        f"# a status override is annotation {annotation_keys(prefix)[0]}. spec.lifecycle is derived: run `fehrist fmt`.\n"
     )
 
 
@@ -46,7 +46,7 @@ def _ref(kind: str, name: str) -> str:
 def to_entities(inv: Inventory) -> list[dict[str, Any]]:
     kinds = {s.name: ("resource" if s.role in RESOURCE_ROLES else "component") for s in inv.services}
     docs: list[dict[str, Any]] = []
-    status_ann = status_key(inv.annotation_prefix)
+    status_ann, approved_ann = annotation_keys(inv.annotation_prefix)
     for sysm in inv.systems:
         meta: dict[str, Any] = {"name": sysm.name, "description": sysm.purpose}
         if sysm.status != "live":
@@ -62,6 +62,8 @@ def to_entities(inv: Inventory) -> list[dict[str, Any]]:
         ann: dict[str, str] = {}
         if s.status:
             ann[status_ann] = s.status
+        if s.public_approved:
+            ann[approved_ann] = s.public_approved
         if ann:
             meta["annotations"] = ann
         if s.url:
@@ -81,6 +83,8 @@ def to_entities(inv: Inventory) -> list[dict[str, Any]]:
             fe["aliases"] = s.aliases
         if s.on_demand:
             fe["on_demand"] = True
+        if s.public_hostnames:
+            fe["public_hostnames"] = s.public_hostnames
         if s.notes:
             fe["notes"] = s.notes
         if s.drift:
@@ -98,7 +102,7 @@ def from_entities(docs: list[dict[str, Any]], config: dict[str, Any]) -> tuple[I
         prefix = TypeAdapter(NonEmpty).validate_python(config.get("annotation_prefix"))
     except ValidationError as e:
         return None, [f"schema: annotation_prefix: {err['msg']}" for err in e.errors()]
-    status_ann = status_key(prefix)
+    status_ann, approved_ann = annotation_keys(prefix)
     errs: list[str] = []
     systems: list[dict[str, Any]] = []
     services: list[dict[str, Any]] = []
@@ -122,8 +126,8 @@ def from_entities(docs: list[dict[str, Any]], config: dict[str, Any]) -> tuple[I
             errs.append(f"{where}: spec.owner is required")
         ann = meta.get("annotations") or {}
         for key in ann:  # a misspelt key under our prefix would silently lose its override; other prefixes are not ours
-            if str(key).startswith(f"{prefix}/") and key != status_ann:
-                errs.append(f"{where}: annotation {key!r} is not a known {prefix} key (expected {status_ann})")
+            if str(key).startswith(f"{prefix}/") and key not in (status_ann, approved_ann):
+                errs.append(f"{where}: annotation {key!r} is not a known {prefix} key (expected {status_ann} or {approved_ann})")
         status = ann.get(status_ann)
         if kind == "System":
             sfe = dict(spec.get("fehrist") or {})
@@ -153,6 +157,8 @@ def from_entities(docs: list[dict[str, Any]], config: dict[str, Any]) -> tuple[I
             svc["url"] = links[0].get("url")
         if status:
             svc["status"] = status
+        if ann.get(approved_ann):
+            svc["public_approved"] = ann[approved_ann]
         services.append(svc)
     if errs:
         return None, errs

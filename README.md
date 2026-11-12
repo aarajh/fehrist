@@ -26,6 +26,7 @@ Each `data` item has a `name`, a `kind` (`volume`, `path`, `pgdb`, `vm-disk` or 
 
 Status is `live`, `dormant` or `retired`. A component inherits its system's status unless the annotation `<annotation_prefix>/status` overrides it, so retiring a system is one edit followed by `fehrist fmt`, which rewrites the derived `spec.lifecycle` fields. A system may also list other systems under `spec.fehrist.dependsOn`, which expands to those systems' components in the rendered views.
 
+A `public` component needs the annotation `<annotation_prefix>/public-approved: <who> <YYYY-MM-DD>` and a list of `public_hostnames`, and `validate` refuses it without both. The tunnel defined in `fehrist.yaml` serves those hostnames.
 ## fehrist.yaml
 
 Every key below is required except `scan_roots`, and fehrist refuses a blank value. Paths must be absolute or start with `~/`.
@@ -33,6 +34,8 @@ Every key below is required except `scan_roots`, and fehrist refuses a blank val
 - `annotation_prefix`: the namespace of the annotations fehrist reads, such as `fehrist.example.com`.
 - `hosts`: every host a component or data item may name, in the order the backup list renders them. A host has an optional `docker_context` (the `docker --context` that reaches its daemon, or `local` for the default one) and a `proxmox` flag for nodes that host `vm` and `lxc` components.
 - `probes`: `proxmox_ssh` names the Proxmox host `check` reaches over ssh, and `postgres` names the host and container whose databases it lists.
+- `dns`: `zone` (starting with a dot), `resolver` (its name in findings) and `state` (the Terraform state file that lists the resolver's host overrides).
+- `tunnel` and `tunnel_state_dir`: the tunnel has an `ingress_service` URL that every public hostname is routed to. `tunnel_state_dir` is the Terraform root that holds the live tunnel configuration.
 - `scan_host`, `services_dir`, `scan_roots`: the host `check` runs on, the directory with one `<name>/docker-compose.yml` per compose component, and the directories whose children `check` expects to find catalogued.
 - `consumer_roots` and `readme`: the trees `check --consumers` searches, and the file whose marked block `render readme` refreshes.
 - `tiers` and `anonymous_volumes_tier`: `T1` to `T5`, each with a `desc`, retention counts (`daily`, `weekly`, `monthly`), `backup: false` for no backup, and `db_dumps: daily` for tiers that also dump databases.
@@ -52,24 +55,33 @@ Every key below is required except `scan_roots`, and fehrist refuses a blank val
 
 ## The render contract
 
-Other tools should read `rendered/` or call the CLI instead of parsing the catalog. `fehrist render all` writes `backup-lists.v1.json`, `systems.v1.json`, `dns.v1.json`, `drift-targets.v1.json`, `services.v1.md` and `notes.v1.md`. Each JSON file carries a `schema_version` that matches its file name.
+Other tools should read `rendered/` or call the CLI instead of parsing the catalog. `fehrist render all` writes `backup-lists.v1.json`, `systems.v1.json`, `dns.v1.json`, `tunnel.v1.json`, `drift-targets.v1.json`, `services.v1.md` and `notes.v1.md`. Each JSON file carries a `schema_version` that matches its file name.
 
 `drift-targets.v1.json` is for a deploy drift check. `container_services` lists each container with its `name`, `container`, `repo_root`, `source_paths`, `schema`, `alembic_dir` and `database`, sorted by `order` and then name. `persistent_systemd` lists the sources of the units that should keep running, and `expected_disabled` maps the source of each unit that is expected to be disabled to the reason.
 
 A file named `*.vN.*` is never edited in shape. When a shape has to change, fehrist adds a new version and keeps the old file for readers that have not moved. `fehrist check --consumers` lists scripts under `consumer_roots` that read the catalog directly.
 
+## Terraform module
+
+`terraform/` is a module with no provider. It reads `rendered/dns.v1.json` and `tunnel.v1.json` and outputs `dns_entries`, `public_hostnames` and `tunnel_ingress`. It fails the plan when a file's `schema_version` is not the one it understands. Pin it to a tag:
+
+    module "fehrist" {
+      source = "github.com/aarajh/fehrist//terraform?ref=<tag>"
+    }
+
+The module reads the rendered files next to it, so a consumer vendors them with the checkout or runs `fehrist render all` first.
 
 ## How check works
 
 `fehrist check` compares the catalog with the live hosts and prints one line per difference, then the count. It exits 1 when it finds any. It only reads: it never starts, stops or changes anything.
 
-It needs several things to be reachable. For every host with a `docker_context` it runs `docker ps -a` and `docker volume ls` with that context. It runs `ssh -o BatchMode=yes <proxmox_ssh> sudo qm list`, so that host needs key login and passwordless `sudo qm`. It runs `psql` inside the configured Postgres container through `docker exec`, using the `POSTGRES_USER` variable of that container. It lists the `scan_roots` and `services_dir` on the machine it runs on.
+It needs several things to be reachable. For every host with a `docker_context` it runs `docker ps -a` and `docker volume ls` with that context. It runs `ssh -o BatchMode=yes <proxmox_ssh> sudo qm list`, so that host needs key login and passwordless `sudo qm`. It runs `psql` inside the configured Postgres container through `docker exec`, using the `POSTGRES_USER` variable of that container. It lists the `scan_roots` and `services_dir` on the machine it runs on. It reads the DNS state file as JSON, and it runs `terraform show -json` in `tunnel_state_dir`.
 
-A source it cannot read becomes an `unreadable` finding, never a guess. The other finding codes are `uncatalogued`, `missing`, `not-running`, `retired-present`, `mounted-by-live`, `no-tier`, `duplicate-path`, `alias-mismatch` and `direct-read`.
+A source it cannot read becomes an `unreadable` or `tunnel-unknown` finding, never a guess. The other finding codes are `uncatalogued`, `missing`, `not-running`, `retired-present`, `mounted-by-live`, `no-tier`, `duplicate-path`, `alias-mismatch`, `dns-missing`, `dns-extra`, `tunnel-missing`, `tunnel-extra`, `tunnel-service` and `direct-read`.
 
 ## Limits
 
-The probes assume Docker, Proxmox and Postgres in a container. For another stack you can still use the catalog, `validate` and the rendered files, but `check` will report those sources as unreadable.
+The DNS comparison understands Terraform state with `opnsense_unbound_host_override` resources, and the tunnel comparison understands Cloudflare's `cloudflare_zero_trust_tunnel_cloudflared_config` resources. The probes assume Docker, Proxmox and Postgres in a container. For another stack you can still use the catalog, `validate` and the rendered files, but `check` will report those sources as unreadable.
 
 fehrist does not deploy anything, hold secrets, or record sizes, versions or ports.
 

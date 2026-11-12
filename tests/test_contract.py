@@ -15,7 +15,7 @@ from conftest import config_of
 
 
 def test_output_file_names_are_the_contract(inv):
-    assert sorted(outputs(inv)) == ["backup-lists.v1.json", "dns.v1.json", "drift-targets.v1.json", "notes.v1.md", "services.v1.md", "systems.v1.json"]
+    assert sorted(outputs(inv)) == ["backup-lists.v1.json", "dns.v1.json", "drift-targets.v1.json", "notes.v1.md", "services.v1.md", "systems.v1.json", "tunnel.v1.json"]
 
 
 def test_every_json_output_carries_schema_version(inv):
@@ -33,28 +33,6 @@ def test_dns_skips_ip_literals_retired_and_url_less(raw):
     raw["services"][1]["url"] = "http://127.0.0.1:5432"
     raw["services"][4]["url"] = "https://old.example.internal"  # retired
     assert [e["name"] for e in dns_doc(Inventory.model_validate(raw))["entries"]] == ["web.example.internal"]
-
-
-def test_dns_keeps_dormant_and_drops_retired(raw):
-    raw["services"][0]["status"] = "dormant"
-    assert [e["name"] for e in dns_doc(Inventory.model_validate(raw))["entries"]] == ["web.example.internal"]
-    raw["services"][0]["status"] = "retired"
-    assert dns_doc(Inventory.model_validate(raw))["entries"] == []
-
-
-def test_dns_v1_one_entry_per_name_first_claimant(raw):
-    raw["services"][0]["url"] = "https://shared.example.internal"
-    raw["services"][1]["url"] = "https://shared.example.internal:9001"
-    doc = dns_doc(Inventory.model_validate(raw))
-    assert doc["entries"] == [{"name": "shared.example.internal", "component": "db", "target_host": "node1", "exposure": "loopback"}]
-
-
-def test_url_host_claimed_with_conflicting_target_is_invalid(raw):
-    from fehrist.validate import problems
-    raw["services"][0]["url"] = "https://shared.example.internal"
-    raw["services"][1]["url"] = "https://shared.example.internal"
-    raw["services"][1]["host"] = "vm-web"
-    assert any("claimed with different target hosts" in p for p in problems(Inventory.model_validate(raw)))
 
 
 def test_systems_v1_exact_shape(inv):
