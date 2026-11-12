@@ -1,0 +1,87 @@
+"""Inventory validation beyond what the pydantic schema enforces."""
+from __future__ import annotations
+
+from collections import Counter
+from pathlib import Path
+
+import yaml
+
+from .catalog import from_entities
+from .model import STATUS_RANK, Inventory, item_host
+
+
+def load(path: Path) -> tuple[Inventory | None, list[str]]:
+    """`path` is the entity file (catalog-info.yaml); tiers/retention come from fehrist.yaml beside it."""
+    docs = [d for d in yaml.safe_load_all(path.read_text()) if d]
+    config = yaml.safe_load((path.parent / "fehrist.yaml").read_text())
+    if not isinstance(config, dict):  # a blank file loads as None
+        return None, ["schema: fehrist.yaml must be a mapping of config keys"]
+    return from_entities(docs, config)
+
+
+def problems(inv: Inventory) -> list[str]:
+    out: list[str] = []
+    for tier in ("T1", "T2", "T3", "T4", "T5"):
+        if tier not in inv.tiers:
+            out.append(f"tier {tier} is not defined")
+    pve_hosts = [h for h, c in inv.hosts.items() if c.proxmox]
+    names = [s.name for s in inv.services]
+    for n, count in Counter(names).items():
+        if count > 1:
+            out.append(f"duplicate service name: {n}")
+    known = set(names)
+    for n, count in Counter(x.name for x in inv.systems).items():
+        if count > 1:
+            out.append(f"duplicate system name: {n}")
+    systems = {x.name: x for x in inv.systems}
+    used = {s.system for s in inv.services}
+    for n in sorted(set(systems) - used):
+        out.append(f"system {n} has no components")
+    for s in inv.services:
+        sysm = systems.get(s.system)
+        if sysm is None:
+            out.append(f"{s.name}: system {s.system!r} does not exist")
+        elif s.status and STATUS_RANK[s.status] > STATUS_RANK[sysm.status]:
+            out.append(f"{s.name}: status {s.status} is more alive than system {sysm.name} ({sysm.status})")
+    for s in inv.services:
+        for a in s.aliases:
+            if a in known and a != s.name and next(x for x in inv.services if x.name == a).host == s.host:
+                out.append(f"{s.name}: alias {a!r} collides with a service name")
+        for d in s.depends_on:
+            if d not in known:
+                out.append(f"{s.name}: depends_on {d!r} does not resolve")
+            if d == s.name:
+                out.append(f"{s.name}: depends on itself")
+        for n, count in Counter(i.name for i in s.data).items():
+            if count > 1:
+                out.append(f"{s.name}: duplicate data item name {n}")
+        for i in s.data:
+            if i.kind == "pgdb" and i.excludes:
+                out.append(f"{s.name}/{i.name}: excludes not allowed on pgdb")
+            if i.tier and i.tier not in inv.tiers:
+                out.append(f"{s.name}/{i.name}: tier {i.tier} not defined in tiers")
+        if s.kind in ("vm", "lxc") and s.host not in pve_hosts and not s.source.startswith(("libvirt:", "qemu:")):
+            out.append(f"{s.name}: qm VM must be on host {' or '.join(pve_hosts)}")
+    items = {f"{s.name}/{i.name}": i for s in inv.services for i in s.data}
+    for s in inv.services:
+        for i in s.data:
+            if i.alias_of:
+                t = items.get(i.alias_of)
+                if t is None or t.kind != "path" or t.alias_of:
+                    out.append(f"{s.name}/{i.name}: alias_of {i.alias_of!r} must name a non-alias path item")
+    # one owner per (host, kind, ref)
+    seen: dict[tuple[str, str, str], str] = {}
+    for s in inv.services:
+        for i in s.data:
+            key = (item_host(s, i), i.kind, i.ref)
+            if key in seen:
+                out.append(f"{s.name}/{i.name}: {i.kind} {i.ref} on {key[0]} already owned by {seen[key]}")
+            seen[key] = s.name
+    return out
+
+
+def validate_file(path: Path) -> tuple[Inventory | None, list[str]]:
+    inv, errs = load(path)
+    if inv is None:
+        return None, errs
+    return inv, errs + problems(inv)

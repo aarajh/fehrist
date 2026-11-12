@@ -1,0 +1,32 @@
+[project]
+name = "fehrist"
+version = "0.1.0"
+description = "A small inventory of what runs where on your hosts and how each piece of data is backed up, as YAML entities with a versioned render contract"
+readme = "README.md"
+license = "Apache-2.0"
+authors = [{ name = "Aaraj Habib" }]
+requires-python = ">=3.13"
+dependencies = ["pydantic>=2.7", "pyyaml>=6"]
+
+[project.urls]
+Homepage = "https://github.com/aarajh/fehrist"
+Source = "https://github.com/aarajh/fehrist"
+
+[project.scripts]
+fehrist = "fehrist.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["uv_build>=0.11.13,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 160
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]

@@ -1,0 +1,163 @@
+"""Inventory schema. Facts only: no image tags, ports, env or sizes."""
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+
+def _absolute_or_home(v: str) -> str:
+    if not v.startswith(("/", "~/")):  # `~user` would expand to somebody else's home
+        raise ValueError(f"{v!r} must be an absolute path or start with ~/")
+    return v
+
+
+NAME = re.compile(r"^[A-Za-z0-9]([-_.A-Za-z0-9]{0,61}[A-Za-z0-9])?$")
+NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]  # a config value that is present but blank is a mistake, not a default
+# Hosts, docker contexts and container names reach `ssh` and `docker` as arguments, so a leading `-` would read as an option.
+Name = Annotated[str, StringConstraints(pattern=NAME.pattern)]
+AbsPath = Annotated[NonEmpty, AfterValidator(_absolute_or_home)]  # a leading ~/ is the home directory
+LOCAL_DOCKER = "local"  # a host's docker_context when docker reaches its daemon by default (no `--context`)
+Kind = Literal["compose", "systemd", "vm", "lxc", "host"]
+Exposure = Literal["public", "tailnet", "lan", "loopback", "none"]
+Status = Literal["live", "dormant", "retired"]  # dormant: containers may exist stopped
+STATUS_RANK = {"retired": 0, "dormant": 1, "live": 2}
+Role = Literal["app", "api", "frontend", "worker", "db", "cache", "proxy", "vm", "host", "storage", "monitor", "tool", "ci", "backup-copy", "key-server", "other"]
+DataKind = Literal["volume", "path", "pgdb", "vm-disk", "dataset"]
+TierName = Literal["T1", "T2", "T3", "T4", "T5"]
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Tier(Strict):
+    desc: str
+    backup: bool = True
+    daily: int = 0
+    weekly: int = 0
+    monthly: int = 0
+    db_dumps: Literal["daily"] | None = None
+
+
+class DataItem(Strict):
+    name: str
+    kind: DataKind
+    ref: str
+    tier: TierName | None = None  # omitted only when alias_of is set
+    backup: Literal["via-dumps"] | None = None  # excluded from file-level backup on purpose (covered by database dumps)
+    alias_of: str | None = None  # "service/item": same data reached by another path; no tier of its own
+    excludes: list[str] = Field(default_factory=list)
+    host: Name | None = None  # defaults to the service's host; Inventory._hosts_are_defined checks it against Inventory.hosts
+    note: str | None = None
+
+    @model_validator(mode="after")
+    def _tier_xor_alias(self) -> "DataItem":
+        if (self.tier is None) == (self.alias_of is None):
+            raise ValueError(f"{self.name}: set exactly one of tier or alias_of")
+        if self.alias_of and self.kind != "path":
+            raise ValueError(f"{self.name}: alias_of is only for path items")
+        return self
+
+
+class System(Strict):
+    """A product or capability; groups components. Status flows down to components."""
+
+    name: str
+    owner: str
+    purpose: str
+    status: Status = "live"
+
+
+class Service(Strict):
+    """A component of a system (one service entry)."""
+
+    name: str
+    system: str
+    role: Role | None = None
+    aliases: list[str] = Field(default_factory=list)  # other names it appears under live
+    host: Name  # Inventory._hosts_are_defined checks it against Inventory.hosts
+    kind: Kind
+    source: str
+    exposure: Exposure
+    url: str | None = None
+    owner: str
+    purpose: str
+    status: Status | None = None  # None: inherit the system's status
+    on_demand: bool = False  # live but not expected to be running
+    depends_on: list[str] = Field(default_factory=list)
+    data: list[DataItem] = Field(default_factory=list)
+
+
+class HostConfig(Strict):
+    docker_context: Name | None = None  # `docker --context` that reaches its daemon, or LOCAL_DOCKER; unset: not a Docker host
+    proxmox: bool = False  # a Proxmox node: vm and lxc components live on it
+
+
+class PostgresProbe(Strict):
+    host: Name  # a host with a docker_context
+    container: Name  # the container whose databases `check` lists
+
+
+class Probes(Strict):
+    proxmox_ssh: Name  # a proxmox host reachable over ssh, where `check` runs `sudo qm list`
+    postgres: PostgresProbe
+
+
+class Inventory(Strict):
+    tiers: dict[TierName, Tier]
+    anonymous_volumes_tier: TierName
+    annotation_prefix: NonEmpty  # annotation namespace for fehrist's keys: `<prefix>/status`
+    hosts: dict[Name, HostConfig] = Field(min_length=1)  # insertion order is the order hosts render in
+    probes: Probes
+    # The host `check` runs on: its filesystem and compose dirs are the ones it scans. Independent of docker_context,
+    # which only says how to reach a daemon.
+    scan_host: Name
+    services_dir: AbsPath  # holds one `<name>/docker-compose.yml` per compose component; its last segment prefixes component `source` paths
+    scan_roots: list[str] = Field(default_factory=list)
+    systems: list[System]
+    services: list[Service]
+
+    @model_validator(mode="after")
+    def _hosts_are_defined(self) -> "Inventory":
+        """The one owner of "every host named anywhere is a defined host, and the probe hosts can do their job"; backup_lists and check assume it."""
+        refs = [("scan_host", self.scan_host), ("probes.proxmox_ssh", self.probes.proxmox_ssh),
+                ("probes.postgres.host", self.probes.postgres.host)]
+        for s in self.services:
+            refs += [(s.name, s.host), *((f"{s.name}/{i.name}", i.host) for i in s.data if i.host is not None)]
+        bad = [f"{who}: host {h!r} is not defined in hosts (have {list(self.hosts)})" for who, h in refs if h not in self.hosts]
+        ssh, pg = self.hosts.get(self.probes.proxmox_ssh), self.hosts.get(self.probes.postgres.host)
+        if ssh and not ssh.proxmox:
+            bad.append(f"probes.proxmox_ssh: {self.probes.proxmox_ssh!r} is not a host with proxmox: true")
+        if pg and not pg.docker_context:
+            bad.append(f"probes.postgres.host: {self.probes.postgres.host!r} is not a host with a docker_context")
+        if bad:
+            raise ValueError("; ".join(bad))
+        return self
+
+    def docker_contexts(self) -> dict[str, str | None]:
+        """Docker hosts mapped to their `--context` (None for the local daemon), in config order."""
+        return {h: None if c.docker_context == LOCAL_DOCKER else c.docker_context
+                for h, c in self.hosts.items() if c.docker_context}
+
+    def status_of(self, svc: Service) -> Status:
+        if svc.status:
+            return svc.status
+        sysm = next((s for s in self.systems if s.name == svc.system), None)
+        return sysm.status if sysm else "live"
+
+
+def item_host(svc: Service, item: DataItem) -> str:
+    return item.host or svc.host
+
+
+def highest_tier(tiers: Sequence[str]) -> str:
+    """T1 is the highest tier. Unlisted data in a service inherits this."""
+    return min(tiers)
+
+
+def inherited_tier(svc: Service) -> str | None:
+    tiers = [d.tier for d in svc.data if d.tier]
+    return highest_tier(tiers) if tiers else None
