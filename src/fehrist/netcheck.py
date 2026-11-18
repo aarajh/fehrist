@@ -1,4 +1,4 @@
-"""Compare dns.v1 with the resolver's live host overrides, and tunnel.v1 with the ingress rules of the live Cloudflare tunnel.
+"""Compare dns.v1 with the resolver's live host overrides, and tunnel.v2 with the ingress rules of every live Cloudflare tunnel.
 
 Read-only: parses the resolver's terraform state file and `terraform show -json` of the terraform root in `tunnel_state_dir`.
 """
@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from .check import Finding
-from .contract import dns_doc, tunnel_doc
+from .contract import dns_doc, tunnel_v2_doc
 from .model import Dns, Inventory
 
 
@@ -30,15 +30,18 @@ def unbound_overrides(state: Path) -> set[str]:
 
 
 class LiveRule(NamedTuple):
-    """One ingress rule of the live tunnel. `hostname` is None for the catch-all."""
+    """One ingress rule of a live tunnel. `hostname` is None for the catch-all, `path` None when the whole host is routed."""
 
+    tunnel: str  # the tunnel's Cloudflare name
     hostname: str | None
     service: str
+    path: str | None
 
 
 def tunnel_rules(show_json: str) -> list[LiveRule]:
-    """Every ingress rule of every tunnel config in `terraform show -json` of the `tunnel_state_dir` root. Reads hostnames
-    and services only: the same state holds tunnel secrets and tokens, which this never touches."""
+    """Every ingress rule of every tunnel config in `terraform show -json` of the `tunnel_state_dir` root, tagged with the
+    Cloudflare name of the tunnel it belongs to. Reads names, hostnames, services and paths only: the same state
+    holds tunnel secrets and tokens, which this never touches."""
     def resources(mod: dict[str, Any]) -> Iterator[dict[str, Any]]:
         yield from mod.get("resources", [])
         for child in mod.get("child_modules", []):
@@ -48,15 +51,20 @@ def tunnel_rules(show_json: str) -> list[LiveRule]:
     root = (doc.get("values") or {}).get("root_module")
     if root is None:
         raise ValueError("terraform show -json has no values (empty or unreadable state)")
-    configs = [r for r in resources(root) if r.get("type") == "cloudflare_zero_trust_tunnel_cloudflared_config"]
+    found = list(resources(root))
+    names = {r["values"]["id"]: r["values"]["name"] for r in found if r.get("type") == "cloudflare_zero_trust_tunnel_cloudflared"}
+    configs = [r for r in found if r.get("type") == "cloudflare_zero_trust_tunnel_cloudflared_config"]
     if not configs:
         raise ValueError("no tunnel config resource in state")
     rules: list[LiveRule] = []
     for r in configs:
+        tunnel_id = r["values"].get("tunnel_id")
+        if tunnel_id not in names:  # a rule we cannot attribute to a tunnel would be reported against the wrong one
+            raise ValueError(f"tunnel config {r.get('address', r.get('name'))} refers to a tunnel that is not in state")
         cfg = r["values"].get("config") or []
         for c in cfg if isinstance(cfg, list) else [cfg]:
             for rule in c.get("ingress_rule", []):
-                rules.append(LiveRule(rule.get("hostname") or None, rule.get("service", "")))
+                rules.append(LiveRule(names[tunnel_id], rule.get("hostname") or None, rule.get("service", ""), rule.get("path") or None))
     return rules
 
 
@@ -79,17 +87,31 @@ def compare_dns(doc: dict[str, Any], overrides: set[str], dns: Dns) -> list[Find
 
 
 def compare_tunnel(doc: dict[str, Any], rules: list[LiveRule]) -> list[Finding]:
-    """Diff tunnel.v1 against the live rules by hostname. Catch-all rules (no hostname) are not compared."""
-    want = {r["hostname"]: r for r in doc["ingress"]}
-    have = {r.hostname: r for r in rules if r.hostname}
+    """Diff tunnel.v2 against live rules, both keyed by (fehrist tunnel name, hostname). The path counts: a live rule
+    without the catalog's path exposes the whole host. Catch-all rules (no hostname) are not compared."""
+    want = {(r["tunnel"], r["hostname"]): r for r in doc["ingress"]}
+    have = {(r.tunnel, r.hostname): r for r in rules if r.hostname}
+    live_tunnels: dict[str, list[str]] = {}
+    for t, h in have:
+        live_tunnels.setdefault(h, []).append(t)
     f = []
-    for h, w in sorted(want.items()):
-        if h not in have:
-            f.append(Finding("tunnel-missing", h, f"catalog ({w['component']}) expects an ingress rule"))
-        elif have[h].service != w["service"]:
-            f.append(Finding("tunnel-service", h, f"tunnel targets {have[h].service}, catalog says {w['service']}"))
-    f += [Finding("tunnel-extra", h, f"tunnel routes it to {r.service} but no non-retired public component claims it")
-          for h, r in sorted(have.items()) if h not in want]
+    misplaced = set()  # hostnames reported as on the wrong tunnel; their live rule is not also "extra"
+    for (t, h), w in sorted(want.items()):
+        if (t, h) not in have:
+            elsewhere = live_tunnels.get(h)
+            if elsewhere:
+                misplaced.add(h)
+                f.append(Finding("tunnel-wrong", h, f"live on tunnel {', '.join(sorted(elsewhere))}, catalog ({w['component']}) says {t}"))
+            else:
+                f.append(Finding("tunnel-missing", h, f"catalog ({w['component']}) expects an ingress rule on tunnel {t}"))
+            continue
+        live = have[(t, h)]
+        if live.service != w["service"]:
+            f.append(Finding("tunnel-service", h, f"tunnel {t} targets {live.service}, catalog says {w['service']}"))
+        if live.path != w.get("path"):
+            f.append(Finding("tunnel-path", h, f"tunnel {t} path is {live.path or 'none (whole host)'}, catalog says {w.get('path') or 'none (whole host)'}"))
+    f += [Finding("tunnel-extra", h, f"tunnel {t} routes it to {r.service} but no non-retired public component claims it there")
+          for (t, h), r in sorted(have.items()) if (t, h) not in want and h not in misplaced]
     return f
 
 
@@ -100,7 +122,10 @@ def run_net_check(inv: Inventory, dns_state: Path, tunnel_dir: Path, show: Calla
     except (OSError, ValueError) as e:
         out.append(Finding("unreadable", str(dns_state), str(e)))
     try:
-        out += compare_tunnel(tunnel_doc(inv), tunnel_rules(show(tunnel_dir)))
+        # A tunnel's Cloudflare name can differ from its key in fehrist.yaml; a live tunnel fehrist does not define keeps its own name.
+        keys = {t.cloudflare_name or key: key for key, t in inv.tunnels.items()}
+        live = [r._replace(tunnel=keys.get(r.tunnel, r.tunnel)) for r in tunnel_rules(show(tunnel_dir))]
+        out += compare_tunnel(tunnel_v2_doc(inv), live)
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         # State we cannot read says nothing about the tunnel: report unknown, never "missing".
         out.append(Finding("tunnel-unknown", str(tunnel_dir), f"cannot read live tunnel config: {e}"))

@@ -8,14 +8,14 @@ import yaml
 from fehrist.catalog import dump_catalog, to_entities
 from fehrist.cli import main
 from fehrist.consumers import find_consumers
-from fehrist.contract import dns_doc, outputs, systems_doc
+from fehrist.contract import dns_doc, outputs, systems_doc, tunnel_v2_doc
 from fehrist.model import Inventory
 
 from conftest import config_of
 
 
 def test_output_file_names_are_the_contract(inv):
-    assert sorted(outputs(inv)) == ["backup-lists.v1.json", "dns.v1.json", "drift-targets.v1.json", "notes.v1.md", "services.v1.md", "systems.v1.json", "tunnel.v1.json"]
+    assert sorted(outputs(inv)) == ["backup-lists.v1.json", "dns.v1.json", "drift-targets.v1.json", "notes.v1.md", "services.v1.md", "systems.v1.json", "tunnel.v1.json", "tunnel.v2.json"]
 
 
 def test_every_json_output_carries_schema_version(inv):
@@ -27,6 +27,14 @@ def test_every_json_output_carries_schema_version(inv):
 def test_dns_v1_exact_shape(inv):
     assert dns_doc(inv) == {"schema_version": 1, "entries": [
         {"name": "web.example.internal", "component": "web", "target_host": "node1", "exposure": "tailnet"}]}
+
+
+def test_tunnel_v2_exact_shape_lists_every_tunnel_even_one_without_rules(raw):
+    raw["tunnels"] = {"main": {"ingress_service": "http://proxy:80"}, "spare": {"ingress_service": "http://spare:80"}}
+    raw["services"][0].update(exposure="public", public_hostnames=["hook.example.com"], public_approved="alice 2026-11-12",
+                              public_path="^/hook$")
+    assert tunnel_v2_doc(Inventory.model_validate(raw)) == {"schema_version": 2, "tunnels": ["main", "spare"], "ingress": [
+        {"hostname": "hook.example.com", "component": "web", "tunnel": "main", "service": "http://proxy:80", "path": "^(?:^/hook$)$"}]}
 
 
 def test_dns_skips_ip_literals_retired_and_url_less(raw):

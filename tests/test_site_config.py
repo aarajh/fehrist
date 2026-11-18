@@ -13,11 +13,11 @@ from fehrist.check import run_check
 from fehrist.model import Inventory, PostgresProbe
 from fehrist.probe import ProbeError, RealProbe
 from fehrist.readme import BEGIN, END
-from fehrist.validate import load
+from fehrist.validate import load, problems
 
 from conftest import FakeProbe, config_of
 
-REQUIRED = ["annotation_prefix", "hosts", "probes", "dns", "tunnel", "tunnel_state_dir",
+REQUIRED = ["annotation_prefix", "hosts", "probes", "dns", "tunnels", "default_tunnel", "tunnel_state_dir",
             "scan_host", "services_dir", "consumer_roots", "readme"]
 
 
@@ -56,6 +56,7 @@ def test_a_missing_config_key_is_refused_on_load(inv, raw, key):
     (("dns", "zone"), ""),
     (("dns", "resolver"), ""),
     (("dns", "state"), ""),
+    (("default_tunnel",), ""),
     (("tunnel_state_dir",), ""),
     (("scan_host",), ""),
     (("services_dir",), ""),
@@ -66,6 +67,7 @@ def test_a_missing_config_key_is_refused_on_load(inv, raw, key):
     (("hosts", "node1", "docker_context"), " "),
     (("probes", "postgres", "container"), "\t"),
     (("dns", "resolver"), " "),
+    (("default_tunnel",), "  "),
     (("scan_host",), " "),
     (("dns", "zone"), "lab.example.internal"),
     (("dns", "state"), "terraform.tfstate"),
@@ -179,6 +181,11 @@ def test_render_readme_falls_back_to_the_readme_config_key(raw, tmp_path, capsys
     assert f"{readme} is stale" in capsys.readouterr().err
     assert cli.main([*args, "render", "readme"]) == 0
     assert cli.main([*args, "render", "readme", "--check"]) == 0
+
+
+def test_default_tunnel_must_be_a_defined_tunnel(raw):
+    raw["default_tunnel"] = "ghost"
+    assert any("tunnel ghost is not defined" in p for p in problems(Inventory.model_validate(raw)))
 
 
 def test_annotation_prefix_names_the_keys_and_the_header(raw):

@@ -11,7 +11,35 @@ from .catalog import annotation_keys, from_entities
 from .contract import _hostname as _dns_name
 from .model import STATUS_RANK, Inventory, item_host
 
+
 APPROVED = re.compile(r"^\S+ \d{4}-\d{2}-\d{2}")
+
+
+# cloudflared matches `path` with Go's RE2, which has no lookaround and no backreferences. The scan takes each `\x`
+# escape whole, so an escaped backslash before a digit (`\\1`) is not read as a backreference.
+_ESCAPE_OR_LOOKAROUND = re.compile(r"\\.|\(\?(?:=|!|<=|<!|P=)", re.DOTALL)
+_ENDS_WITH_ANCHOR = re.compile(r"(?<!\\)(?:\\\\)*\$$")  # a `$` that no odd run of backslashes escapes
+
+
+def _non_re2(pattern: str) -> str | None:
+    """The first construct in `pattern` that RE2 refuses, or None."""
+    for m in _ESCAPE_OR_LOOKAROUND.finditer(pattern):
+        if m[0].startswith("(?") or m[0][1] in "123456789":
+            return m[0]
+    return None
+
+
+def _path_problems(pattern: str) -> list[str]:
+    """Why `pattern` cannot be a tunnel path rule. A pattern that is not anchored at both ends can match anywhere in the path and expose more than intended."""
+    if not pattern.startswith("^") or not _ENDS_WITH_ANCHOR.search(pattern):
+        return ["must start with ^ and end with $"]
+    if bad := _non_re2(pattern):
+        return [f"uses {bad!r}, which cloudflared's RE2 does not support"]
+    try:
+        re.compile(pattern)
+    except re.error as e:
+        return [f"is not a valid regex ({e})"]
+    return []
 
 
 def load(path: Path) -> tuple[Inventory | None, list[str]]:
@@ -28,6 +56,8 @@ def problems(inv: Inventory) -> list[str]:
     for tier in ("T1", "T2", "T3", "T4", "T5"):
         if tier not in inv.tiers:
             out.append(f"tier {tier} is not defined")
+    if inv.default_tunnel not in inv.tunnels:
+        out.append(f"tunnel {inv.default_tunnel} is not defined (public components without a tunnel use it)")
     pve_hosts = [h for h, c in inv.hosts.items() if c.proxmox]
     approved_ann = annotation_keys(inv.annotation_prefix)[1]
     names = [s.name for s in inv.services]
@@ -70,6 +100,15 @@ def problems(inv: Inventory) -> list[str]:
                 out.append(f"{s.name}: public component needs spec.fehrist.public_hostnames")
         elif s.public_hostnames:
             out.append(f"{s.name}: public_hostnames only apply to exposure public")
+        if s.exposure != "public":
+            for field in ("tunnel", "public_path"):
+                if getattr(s, field) is not None:
+                    out.append(f"{s.name}: {field} only applies to exposure public")
+        # `is not None`: an empty string is a value to refuse, not a spelling of "default tunnel" or "whole host".
+        if s.tunnel is not None and s.tunnel not in inv.tunnels:
+            out.append(f"{s.name}: tunnel {s.tunnel!r} is not defined in tunnels (have {sorted(inv.tunnels)})")
+        if s.public_path is not None:
+            out += [f"{s.name}: public_path {s.public_path!r} {why}" for why in _path_problems(s.public_path)]
         if s.drift and (s.drift.persistent or s.drift.expected_disabled) and s.kind != "systemd":
             out.append(f"{s.name}: drift.persistent/expected_disabled only apply to systemd components")
         if s.drift:

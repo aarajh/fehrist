@@ -10,6 +10,7 @@ from .model import Inventory
 from .render import backup_lists, notes_md, services_table
 
 SCHEMA_VERSION = 1
+TUNNEL_V2_VERSION = 2  # tunnel.v2.json: rules carry their tunnel and optional path
 
 
 def _hostname(url: str | None) -> str | None:
@@ -51,11 +52,35 @@ def dns_doc(inv: Inventory) -> dict[str, Any]:
     return {"schema_version": SCHEMA_VERSION, "entries": sorted(entries.values(), key=lambda e: e["name"])}
 
 
+def _tunnel_rules(inv: Inventory) -> list[dict[str, str]]:
+    """One rule per public hostname of a non-retired public component, with its tunnel's service and optional path."""
+    rules = []
+    for s in inv.services:
+        if s.exposure != "public" or inv.status_of(s) == "retired":
+            continue
+        tunnel = inv.tunnel_of(s)
+        for h in s.public_hostnames:
+            rule = {"hostname": h, "component": s.name, "tunnel": tunnel, "service": inv.tunnels[tunnel].ingress_service}
+            if s.public_path is not None:
+                # Wrapped so that an alternation in the catalog pattern can never match outside the anchors.
+                rule["path"] = f"^(?:{s.public_path})$"
+            rules.append(rule)
+    return sorted(rules, key=lambda r: (r["tunnel"], r["hostname"]))
+
+
 def tunnel_doc(inv: Inventory) -> dict[str, Any]:
-    """tunnel.v1: one ingress rule per public hostname of every non-retired public component, all to the tunnel's service."""
-    rules = [{"hostname": h, "component": s.name, "service": inv.tunnel.ingress_service}
-             for s in inv.services if s.exposure == "public" and inv.status_of(s) != "retired" for h in s.public_hostnames]
+    """tunnel.v1: what the single-tunnel (default tunnel) consumer routes. A v1 reader knows neither tunnels nor paths, so
+    it gets only the hostnames it can route correctly: another tunnel's rule would go to the wrong connector, and a
+    path-restricted rule would expose the whole host. Those rules appear in tunnel.v2 only."""
+    rules = [{k: r[k] for k in ("hostname", "component", "service")}
+             for r in _tunnel_rules(inv) if r["tunnel"] == inv.default_tunnel and "path" not in r]
     return {"schema_version": SCHEMA_VERSION, "ingress": sorted(rules, key=lambda r: r["hostname"])}
+
+
+def tunnel_v2_doc(inv: Inventory) -> dict[str, Any]:
+    """tunnel.v2: `tunnels` names every defined tunnel, even one with no rules, so a consumer can key by it. `ingress`
+    holds every rule with its tunnel name, service and, when set, the `^(?:...)$` path regex the connector may expose."""
+    return {"schema_version": TUNNEL_V2_VERSION, "tunnels": sorted(inv.tunnels), "ingress": _tunnel_rules(inv)}
 
 
 def drift_doc(inv: Inventory) -> dict[str, Any]:
@@ -93,4 +118,5 @@ def outputs(inv: Inventory) -> dict[str, str]:
         "dns.v1.json": _json(dns_doc(inv)),
         "drift-targets.v1.json": _json(drift_doc(inv)),
         "tunnel.v1.json": _json(tunnel_doc(inv)),
+        "tunnel.v2.json": _json(tunnel_v2_doc(inv)),
     }

@@ -144,9 +144,10 @@ class System(Strict):
 
 
 class Tunnel(Strict):
-    """The tunnel that serves every public hostname. Its connector forwards every ingress rule to one service URL."""
+    """A Cloudflare tunnel. Its connector forwards every ingress rule to one service URL."""
 
     ingress_service: str
+    cloudflare_name: str | None = None  # the tunnel's `name` in Cloudflare when it differs from its key here
 
 
 class Service(Strict):
@@ -169,6 +170,8 @@ class Service(Strict):
     drift: Drift | None = None
     public_hostnames: list[str] = Field(default_factory=list)  # exposure public only; served by a tunnel
     public_approved: str | None = None  # "<who> <date>": required for exposure public (annotation public-approved)
+    tunnel: str | None = None  # which `Inventory.tunnels` entry serves public_hostnames; None means `Inventory.default_tunnel`
+    public_path: str | None = None  # anchored regex: the connector exposes only matching paths of public_hostnames
     notes: str | None = None  # operational knowledge that is not a fact owned elsewhere
     data: list[DataItem] = Field(default_factory=list)
 
@@ -201,7 +204,8 @@ class Inventory(Strict):
     hosts: dict[Name, HostConfig] = Field(min_length=1)  # insertion order is the order hosts render in
     probes: Probes
     dns: Dns
-    tunnel: Tunnel
+    tunnels: dict[str, Tunnel]
+    default_tunnel: NonEmpty  # the tunnel of a public component that names none; tunnel.v1 lists only this one
     tunnel_state_dir: AbsPath  # terraform root whose state holds the live tunnel config
     # The host `check` runs on: its filesystem and compose dirs are the ones it scans. Independent of docker_context,
     # which only says how to reach a daemon.
@@ -237,6 +241,9 @@ class Inventory(Strict):
         for dep in sysm.depends_on if sysm else []:
             out += [c.name for c in self.services if c.system == dep and c.name != svc.name]
         return list(dict.fromkeys(out))
+
+    def tunnel_of(self, svc: Service) -> str:
+        return self.default_tunnel if svc.tunnel is None else svc.tunnel
 
     def docker_contexts(self) -> dict[str, str | None]:
         """Docker hosts mapped to their `--context` (None for the local daemon), in config order."""

@@ -7,6 +7,10 @@ output "dns_entries" {
   value = module.fehrist.dns_entries
 }
 
+output "tunnel_rules" {
+  value = module.fehrist.tunnel_rules
+}
+
 output "tunnel_ingress" {
   value = module.fehrist.tunnel_ingress
 }
