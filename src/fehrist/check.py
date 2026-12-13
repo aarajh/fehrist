@@ -67,7 +67,8 @@ def run_check(inv: Inventory, probe: Probe) -> list[Finding]:
     for h, cs in containers.items():
         groups: dict[str, list[Container]] = defaultdict(list)
         for c in cs:
-            groups[c.project or c.name].append(c)
+            if not c.ephemeral:
+                groups[c.project or c.name].append(c)
         for g, members in groups.items():
             svc = by_host[h].get(g)
             if svc is None:
@@ -85,10 +86,11 @@ def run_check(inv: Inventory, probe: Probe) -> list[Finding]:
                 f.append(Finding("not-running", f"{h}/{s.name}", "live service has containers but none running"))
 
     # volumes
+    caches = [re.compile(p) for p in inv.cache_volumes]
     for h, vs in volumes.items():
         volume_refs = {i.ref for s in inv.services for i in s.data if i.kind == "volume" and item_host(s, i) == h}
         for v in vs:
-            if v.name in volume_refs or ANON.match(v.name):
+            if v.name in volume_refs or ANON.match(v.name) or any(c.match(v.name) for c in caches):
                 continue
             svc = by_host[h].get(v.project) if v.project else None
             if svc is None:

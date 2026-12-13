@@ -31,7 +31,7 @@ Status is `live`, `dormant` or `retired`. A component inherits its system's stat
 A `public` component needs the annotation `<annotation_prefix>/public-approved: <who> <YYYY-MM-DD>` and a list of `public_hostnames`, and `validate` refuses it without both. By default a tunnel serves those hostnames. `tunnel` picks one of the tunnels defined in `fehrist.yaml`, and `public_path` is a regex that starts with `^` and ends with `$` and limits which paths of the hostnames the tunnel exposes. `validate` refuses lookaround and backreferences in it because Cloudflare's matcher does not support them.
 ## fehrist.yaml
 
-Every key below is required except `scan_roots`, and fehrist refuses a blank value. Paths must be absolute or start with `~/`.
+Every key below is required except `scan_roots` and `cache_volumes`, and fehrist refuses a blank value. Paths must be absolute or start with `~/`.
 
 - `annotation_prefix`: the namespace of the annotations fehrist reads, such as `fehrist.example.com`.
 - `hosts`: every host a component or data item may name, in the order the backup list renders them. A host has an optional `docker_context` (the `docker --context` that reaches its daemon, or `local` for the default one) and a `proxmox` flag for nodes that host `vm` and `lxc` components.
@@ -41,6 +41,7 @@ Every key below is required except `scan_roots`, and fehrist refuses a blank val
 - `scan_host`, `services_dir`, `scan_roots`: the host `check` runs on, the directory with one `<name>/docker-compose.yml` per compose component, and the directories whose children `check` expects to find catalogued.
 - `consumer_roots` and `readme`: the trees `check --consumers` searches, and the file whose marked block `render readme` refreshes.
 - `tiers` and `anonymous_volumes_tier`: `T1` to `T5`, each with a `desc`, retention counts (`daily`, `weekly`, `monthly`), `backup: false` for no backup, and `db_dumps: daily` for tiers that also dump databases. A tier may carry an `offsite` block that describes its offsite copy: `remote` (the rclone remote it is written to), `backend`, `scope`, `schedule`, `unit` and `script` (what runs it), `keep_deleted_days` and `keys` (where the keys live, such as a password-manager item name). `base` is an optional path under the remote that holds all destinations, and `root_folder_id` pins the remote to a folder for backends that address folders by ID. fehrist checks these and copies them into the `offsite` key of `backup-lists.v1.json` beside the tier's items and sources. It never runs the copy.
+- `cache_volumes`: anchored regexes for toolchain cache volumes that `check` skips and nothing backs up.
 
 ## Commands
 
@@ -75,7 +76,7 @@ The module reads the rendered files next to it, so a consumer vendors them with 
 
 ## How check works
 
-`fehrist check` compares the catalog with the live hosts and prints one line per difference, then the count. It exits 1 when it finds any. It only reads: it never starts, stops or changes anything.
+`fehrist check` compares the catalog with the live hosts and prints one line per difference, then the count. It exits 1 when it finds any. It only reads: it never starts, stops or changes anything. It ignores containers that carry the label `org.testcontainers`, because their test run removes them, and volumes that match `cache_volumes`.
 
 It needs several things to be reachable. For every host with a `docker_context` it runs `docker ps -a` and `docker volume ls` with that context. It runs `ssh -o BatchMode=yes <proxmox_ssh> sudo qm list`, so that host needs key login and passwordless `sudo qm`. It runs `psql` inside the configured Postgres container through `docker exec`, using the `POSTGRES_USER` variable of that container. It lists the `scan_roots` and `services_dir` on the machine it runs on. It reads the DNS state file as JSON, and it runs `terraform show -json` in `tunnel_state_dir`.
 

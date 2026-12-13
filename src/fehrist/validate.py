@@ -56,6 +56,13 @@ def problems(inv: Inventory) -> list[str]:
     for tier in ("T1", "T2", "T3", "T4", "T5"):
         if tier not in inv.tiers:
             out.append(f"tier {tier} is not defined")
+    for pat in inv.cache_volumes:
+        if not (pat.startswith("^") and pat.endswith("$")):
+            out.append(f"cache_volumes: {pat!r} must start with ^ and end with $")
+        try:
+            re.compile(pat)
+        except re.error as e:
+            out.append(f"cache_volumes: {pat!r} is not a valid regex: {e}")
     if inv.default_tunnel not in inv.tunnels:
         out.append(f"tunnel {inv.default_tunnel} is not defined (public components without a tunnel use it)")
     pve_hosts = [h for h, c in inv.hosts.items() if c.proxmox]

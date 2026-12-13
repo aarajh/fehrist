@@ -199,3 +199,9 @@ def test_lxc_may_also_live_on_pve2(raw):
           "owner": "me", "purpose": "container"}
     raw["services"].append(ct)
     assert problems(Inventory.model_validate(raw)) == []
+
+
+@pytest.mark.parametrize("pat", ["^ci_.*", "ci_.*$", "^ci_(.*$"])
+def test_cache_volume_pattern_must_be_an_anchored_valid_regex(raw, pat):
+    raw["cache_volumes"] = [pat]
+    assert any(p.startswith("cache_volumes:") for p in problems(Inventory.model_validate(raw)))

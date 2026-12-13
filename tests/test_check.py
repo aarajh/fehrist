@@ -156,6 +156,20 @@ def test_retired_service_compose_dir_is_not_drift(inv):
     assert run_check(inv, p) == []
 
 
+def test_testcontainers_fixture_is_not_drift_but_an_unlabelled_stray_is(inv):
+    p = FakeProbe()
+    p.c["node1"] += [Container("testcontainers-ryuk-1", None, True, ephemeral=True), Container("stray", None, True)]
+    assert codes(inv, p) == {("uncatalogued", "node1/stray")}
+
+
+def test_volume_matching_a_cache_pattern_is_not_drift_but_others_still_are(raw):
+    from fehrist.model import Inventory
+    raw["cache_volumes"] = [r"^.+_gocache$"]
+    p = FakeProbe()
+    p.v["node1"] += [Volume("ci1_gocache", None), Volume("ci1_gocache_old", None)]
+    assert codes(Inventory.model_validate(raw), p) == {("uncatalogued", "node1/volume ci1_gocache_old")}
+
+
 def test_retired_service_volume_still_exists(inv, raw):
     from fehrist.model import Inventory
     raw["services"][4]["data"] = [{"name": "v", "kind": "volume", "ref": "old_data", "tier": "T4"}]

@@ -214,6 +214,9 @@ class Inventory(Strict):
     consumer_roots: list[AbsPath] = Field(min_length=1)  # trees `check --consumers` searches for direct reads of the fehrist files
     readme: AbsPath  # file whose marked block `render readme` refreshes
     scan_roots: list[str] = Field(default_factory=list)
+    # Anchored regexes for build-cache volume names. Like anonymous volumes they are never backed up, and `check` does
+    # not report them: CI clones create them under names no catalog could list ahead of time.
+    cache_volumes: list[str] = Field(default_factory=list)
     systems: list[System]
     services: list[Service]
 

@@ -20,6 +20,7 @@ class Container:
     project: str | None
     running: bool
     volumes: frozenset[str] = frozenset()  # named volumes (and bind paths) it mounts
+    ephemeral: bool = False  # a test fixture (label org.testcontainers) that its test run removes
 
 
 @dataclass(frozen=True)
@@ -68,11 +69,11 @@ class RealProbe:
         return _run(["docker", *(["--context", ctx] if ctx else []), *args])
 
     def containers(self, host: str) -> list[Container]:
-        fmt = '{{.Names}}\t{{.Label "com.docker.compose.project"}}\t{{.State}}\t{{.Mounts}}'
+        fmt = '{{.Names}}\t{{.Label "com.docker.compose.project"}}\t{{.State}}\t{{.Mounts}}\t{{.Label "org.testcontainers"}}'
         out = self._docker(host, "ps", "-a", "--format", fmt)
         rows = [line.split("\t") for line in out.splitlines() if line]
-        return [Container(n, p or None, st == "running", frozenset(m.split(",")) if m else frozenset())
-                for n, p, st, m in rows]
+        return [Container(n, p or None, st == "running", frozenset(m.split(",")) if m else frozenset(), tc == "true")
+                for n, p, st, m, tc in rows]
 
     def volumes(self, host: str) -> list[Volume]:
         out = self._docker(host, "volume", "ls", "--format", '{{.Name}}\t{{.Label "com.docker.compose.project"}}')

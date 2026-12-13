@@ -1,7 +1,7 @@
 """The entity file format (System / Component / Resource) <-> Inventory.
 
 Our extras live under `spec.fehrist`; a status override under annotation `<annotation_prefix>/status`.
-Tiers, retention and scan roots are not entities: they live in the sibling `fehrist.yaml`.
+Tiers, retention, scan roots and cache volume patterns are not entities: they live in the sibling `fehrist.yaml`.
 """
 from __future__ import annotations
 
