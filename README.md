@@ -28,7 +28,8 @@ An item's `offsite` block needs a `dest`, a relative path without `..` under the
 
 Status is `live`, `dormant` or `retired`. A component inherits its system's status unless the annotation `<annotation_prefix>/status` overrides it, so retiring a system is one edit followed by `fehrist fmt`, which rewrites the derived `spec.lifecycle` fields. A system may also list other systems under `spec.fehrist.dependsOn`, which expands to those systems' components in the rendered views.
 
-A `public` component needs the annotation `<annotation_prefix>/public-approved: <who> <YYYY-MM-DD>` and a list of `public_hostnames`, and `validate` refuses it without both. By default a tunnel serves those hostnames. `tunnel` picks one of the tunnels defined in `fehrist.yaml`, and `public_path` is a regex that starts with `^` and ends with `$` and limits which paths of the hostnames the tunnel exposes. `validate` refuses lookaround and backreferences in it because Cloudflare's matcher does not support them.
+A `public` component needs the annotation `<annotation_prefix>/public-approved: <who> <YYYY-MM-DD>` and a list of `public_hostnames`, and `validate` refuses it without both. By default a tunnel serves those hostnames. `tunnel` picks one of the tunnels defined in `fehrist.yaml`, and `public_path` is a regex that starts with `^` and ends with `$` and limits which paths of the hostnames the tunnel exposes. `validate` refuses lookaround and backreferences in it because Cloudflare's matcher does not support them. `ingress: direct` says the host answers on its own public address, so no tunnel rule may route those hostnames.
+
 ## fehrist.yaml
 
 Every key below is required except `scan_roots` and `cache_volumes`, and fehrist refuses a blank value. Paths must be absolute or start with `~/`.

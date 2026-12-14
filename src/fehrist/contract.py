@@ -56,7 +56,7 @@ def _tunnel_rules(inv: Inventory) -> list[dict[str, str]]:
     """One rule per public hostname of a non-retired public component, with its tunnel's service and optional path."""
     rules = []
     for s in inv.services:
-        if s.exposure != "public" or inv.status_of(s) == "retired":
+        if s.exposure != "public" or s.ingress != "tunnel" or inv.status_of(s) == "retired":
             continue
         tunnel = inv.tunnel_of(s)
         for h in s.public_hostnames:

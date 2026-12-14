@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from fehrist.contract import tunnel_doc, tunnel_v2_doc
+from fehrist.contract import dns_doc, tunnel_doc, tunnel_v2_doc
 from fehrist.model import Inventory
 from fehrist.netcheck import LiveRule, compare_dns, compare_tunnel, run_net_check, tunnel_rules, unbound_overrides
 from fehrist.validate import problems
@@ -102,6 +102,9 @@ def test_tunnel_v2_carries_tunnel_and_path_and_v1_keeps_only_what_a_v1_reader_ca
     (dict(public_path="^/(a)\\1$"), "uses '\\\\1'"),
     (dict(exposure="tailnet", public_hostnames=[], public_path="^/x"), "public_path only applies to exposure public"),
     (dict(exposure="tailnet", public_hostnames=[], tunnel="edge"), "tunnel only applies to exposure public"),
+    (dict(exposure="tailnet", public_hostnames=[], ingress="direct"), "ingress only applies to exposure public"),
+    (dict(ingress="direct", tunnel="edge"), "tunnel needs ingress tunnel, not direct"),
+    (dict(ingress="direct", public_path="^/x$"), "public_path needs ingress tunnel, not direct"),
 ])
 def test_tunnel_and_path_guards(raw, edit, needle):
     raw["tunnels"] = TWO_TUNNELS
@@ -112,6 +115,31 @@ def test_tunnel_and_path_guards(raw, edit, needle):
 def test_default_tunnel_must_be_defined(raw):
     raw["tunnels"] = {"edge": TWO_TUNNELS["edge"]}
     assert any("tunnel main is not defined" in p for p in problems(Inventory.model_validate(raw)))
+
+
+def test_direct_ingress_hostnames_get_no_tunnel_rule_but_still_need_approval(raw):
+    raw["services"][0]["ingress"] = "direct"
+    i = pub(raw)
+    assert tunnel_doc(i)["ingress"] == [] and tunnel_v2_doc(i)["ingress"] == []
+    raw["services"][0].pop("public_approved")
+    assert any("public component needs annotation" in p for p in problems(Inventory.model_validate(raw)))
+
+
+def test_direct_ingress_hostname_gets_no_dns_entry_and_stays_unique(raw):
+    raw["services"][0]["ingress"] = "direct"
+    raw["services"][0]["url"] = "https://web.example.com"
+    assert "web.example.com" not in {e["name"] for e in dns_doc(pub(raw))["entries"]}
+    raw["services"][1].update(exposure="public", ingress="direct", public_hostnames=["web.example.com"],
+                              public_approved="alice 2026-12-14 (test)")
+    assert "public hostname web.example.com claimed by more than one component" in problems(pub(raw))
+
+
+def test_direct_ingress_survives_entity_roundtrip(raw):
+    from fehrist.catalog import from_entities, to_entities
+    raw["services"][0]["ingress"] = "direct"
+    i = pub(raw)
+    back, errs = from_entities(to_entities(i), config_of(raw))
+    assert errs == [] and back is not None and back.services[0].ingress == "direct"
 
 
 def test_tunnel_and_path_survive_entity_roundtrip(raw):

@@ -17,7 +17,7 @@ FROM_LIFECYCLE = {v: k for k, v in LIFECYCLE.items()}
 RESOURCE_ROLES = {"db": "database", "cache": "cache", "vm": "virtual-machine", "storage": "storage"}
 COMPONENT_TYPES = {"app": "service", "api": "service", "frontend": "website", "worker": "worker",
                    "proxy": "service", "monitor": "service", "tool": "tool", "ci": "ci", "backup-copy": "backup", "key-server": "service", "host": "host", "other": "other"}
-FEHRIST_KEYS = {"host", "kind", "source", "exposure", "role", "aliases", "on_demand", "drift", "notes", "public_hostnames", "tunnel", "public_path", "data"}
+FEHRIST_KEYS = {"host", "kind", "source", "exposure", "role", "aliases", "on_demand", "drift", "notes", "public_hostnames", "ingress", "tunnel", "public_path", "data"}
 
 
 def annotation_keys(prefix: str) -> tuple[str, str]:
@@ -85,6 +85,8 @@ def to_entities(inv: Inventory) -> list[dict[str, Any]]:
             fe["on_demand"] = True
         if s.public_hostnames:
             fe["public_hostnames"] = s.public_hostnames
+        if s.ingress != "tunnel":
+            fe["ingress"] = s.ingress
         for field in ("tunnel", "public_path"):
             if getattr(s, field) is not None:  # an empty value must survive to validation, not vanish here
                 fe[field] = getattr(s, field)

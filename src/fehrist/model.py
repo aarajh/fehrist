@@ -168,7 +168,9 @@ class Service(Strict):
     on_demand: bool = False  # live but not expected to be running
     depends_on: list[str] = Field(default_factory=list)
     drift: Drift | None = None
-    public_hostnames: list[str] = Field(default_factory=list)  # exposure public only; served by a tunnel
+    public_hostnames: list[str] = Field(default_factory=list)  # exposure public only; served by a tunnel unless ingress is direct
+    # direct: the host answers on its own public address (an A record), so no tunnel rule may route its hostnames
+    ingress: Literal["tunnel", "direct"] = "tunnel"
     public_approved: str | None = None  # "<who> <date>": required for exposure public (annotation public-approved)
     tunnel: str | None = None  # which `Inventory.tunnels` entry serves public_hostnames; None means `Inventory.default_tunnel`
     public_path: str | None = None  # anchored regex: the connector exposes only matching paths of public_hostnames

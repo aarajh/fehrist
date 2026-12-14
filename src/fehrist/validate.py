@@ -111,6 +111,12 @@ def problems(inv: Inventory) -> list[str]:
             for field in ("tunnel", "public_path"):
                 if getattr(s, field) is not None:
                     out.append(f"{s.name}: {field} only applies to exposure public")
+            if s.ingress != "tunnel":
+                out.append(f"{s.name}: ingress only applies to exposure public")
+        elif s.ingress == "direct":
+            for field in ("tunnel", "public_path"):
+                if getattr(s, field) is not None:
+                    out.append(f"{s.name}: {field} needs ingress tunnel, not direct")
         # `is not None`: an empty string is a value to refuse, not a spelling of "default tunnel" or "whole host".
         if s.tunnel is not None and s.tunnel not in inv.tunnels:
             out.append(f"{s.name}: tunnel {s.tunnel!r} is not defined in tunnels (have {sorted(inv.tunnels)})")
