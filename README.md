@@ -4,6 +4,8 @@ fehrist is a command-line tool and file format for keeping an inventory of what 
 
 fehrist stores only facts that nothing else owns. It holds no image tags, ports, environment variables or sizes, because compose files and Terraform already own those and a second copy goes stale. It holds what only you know: which system a container belongs to, who owns it, whether it may face the internet, and how much you care if its data disappears.
 
+[Keeping a homelab inventory honest](https://aarajh.github.io/fehrist/) explains the design and what the drift check found on the network it was built for.
+
 ## Install
 
     uv tool install git+https://github.com/aarajh/fehrist

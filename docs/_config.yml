@@ -1,0 +1,3 @@
+title: fehrist
+description: A homelab inventory in git that checks itself against the hosts
+theme: jekyll-theme-primer
