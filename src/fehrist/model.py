@@ -214,6 +214,7 @@ class Inventory(Strict):
     scan_host: Name
     services_dir: AbsPath  # holds one `<name>/docker-compose.yml` per compose component; its last segment prefixes component `source` paths
     consumer_roots: list[AbsPath] = Field(min_length=1)  # trees `check --consumers` searches for direct reads of the fehrist files
+    consumer_excludes: list[AbsPath] = Field(default_factory=list)  # trees inside consumer_roots that may read them, e.g. an engine checkout
     readme: AbsPath  # file whose marked block `render readme` refreshes
     scan_roots: list[str] = Field(default_factory=list)
     # Anchored regexes for build-cache volume names. Like anonymous volumes they are never backed up, and `check` does

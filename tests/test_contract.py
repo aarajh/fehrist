@@ -360,3 +360,16 @@ def test_find_consumers_ignores_terraform_module_cache_repo_copies_and_markdown(
     # non-vacuity: a real reader next to all of that is still found
     (root / "reader.sh").write_text("yq . catalog-info.yaml\n")
     assert find_consumers([root], own) == [f"{root / 'reader.sh'}:1"]
+
+
+def test_find_consumers_skips_excluded_trees_but_not_their_siblings(tmp_path):
+    own = tmp_path / "inventory"
+    own.mkdir()
+    engine = tmp_path / "projects" / "fehrist-engine"
+    (engine / "src").mkdir(parents=True)
+    (engine / "src" / "load.py").write_text("open('catalog-info.yaml')")
+    other = tmp_path / "projects" / "app"
+    other.mkdir()
+    (other / "read.sh").write_text("cat fehrist.yaml\n")
+    assert find_consumers([tmp_path / "projects"], own, [engine]) == [f"{other / 'read.sh'}:1"]
+    assert find_consumers([engine], own, [engine]) == []

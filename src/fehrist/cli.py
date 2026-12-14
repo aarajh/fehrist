@@ -68,7 +68,8 @@ def main(argv: list[str] | None = None) -> int:
             roots = [Path(r).expanduser() for r in inv.consumer_roots]
             findings += [Finding("unreadable", str(r), "consumer root is not a directory") for r in roots if not r.is_dir()]
             findings += [Finding("direct-read", hit, "reads fehrist files directly; use rendered/*.vN.json or the CLI")
-                         for hit in find_consumers([r for r in roots if r.is_dir()], path.parent)]
+                         for hit in find_consumers([r for r in roots if r.is_dir()], path.parent,
+                                                   [Path(e).expanduser() for e in inv.consumer_excludes])]
         for x in sorted(findings, key=lambda x: (x.code, x.subject)):
             print(x)
         print(f"{len(findings)} drift finding(s)")
