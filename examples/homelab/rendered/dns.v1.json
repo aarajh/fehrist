@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "name": "db.lab.example.internal",
+      "component": "db",
+      "target_host": "node1",
+      "exposure": "loopback"
+    },
+    {
+      "name": "wiki.lab.example.internal",
+      "component": "wiki",
+      "target_host": "node1",
+      "exposure": "public"
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+# Site settings for the example homelab. catalog-info.yaml holds the entities and this file holds the
+# facts about the site they run on. Every key is required except scan_roots and cache_volumes.
+annotation_prefix: fehrist.example.com
+
+# The hosts that components and data items may name. Their order here is the order of the rendered backup lists.
+# A docker_context is what `docker --context` needs to reach that host (`local` means the default daemon), and
+# proxmox: true marks a hypervisor that hosts vm and lxc components.
+hosts:
+  node1: {docker_context: local}
+  pve1: {proxmox: true}
+  vm-web: {docker_context: web}
+
+# How `fehrist check` reaches the hypervisor and the database server.
+probes:
+  proxmox_ssh: pve1
+  postgres: {host: node1, container: pg-main}
+
+# Internal names come from a resolver whose host overrides are managed by Terraform, so check can read them back.
+dns:
+  zone: .lab.example.internal
+  resolver: resolver1
+  state: /srv/terraform/dns/terraform.tfstate
+
+# Public hostnames go through one of these Cloudflare tunnels. The default one takes every hostname that does not
+# name another, and cloudflare_name is only needed when a tunnel is called something else in Cloudflare.
+tunnels:
+  main:
+    ingress_service: http://proxy:80
+  edge:
+    ingress_service: http://edge-proxy:80
+    cloudflare_name: edge-tunnel
+default_tunnel: main
+tunnel_state_dir: /srv/terraform/tunnels
+
+# check runs on node1. It expects one directory per compose component under services_dir and one catalogued
+# child under each scan root.
+scan_host: node1
+services_dir: /srv/compose
+scan_roots:
+- /srv/data
+
+# check --consumers searches these trees for scripts that read the catalog directly, and render readme refreshes
+# the services table inside the readme file.
+consumer_roots: [/srv/scripts, /srv/compose]
+readme: /srv/compose/README.md
+
+# Volumes that CI jobs create per checkout. check does not report them and no tier backs them up.
+cache_volumes:
+- ^[a-z0-9_-]+[-_](gocache|cargo|pnpmstore)$
+
+# Every data item belongs to a tier. Volumes that no component names go to anonymous_volumes_tier.
+anonymous_volumes_tier: T5
+tiers:
+  T1:
+    desc: irreplaceable files
+    daily: 30
+    weekly: 12
+    monthly: 36
+  T2:
+    desc: application data, with a daily database dump
+    daily: 7
+    weekly: 4
+    monthly: 12
+    db_dumps: daily
+  T3:
+    desc: settings that can be rebuilt by hand
+    daily: 7
+    weekly: 4
+    monthly: 3
+  T4:
+    desc: scratch data that can be recreated
+    daily: 3
+    weekly: 2
+  T5:
+    desc: not backed up
+    backup: false

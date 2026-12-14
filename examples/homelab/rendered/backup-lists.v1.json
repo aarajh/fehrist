@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "retention": {
+    "T1": {
+      "backup": true,
+      "daily": 30,
+      "weekly": 12,
+      "monthly": 36,
+      "db_dumps": null
+    },
+    "T2": {
+      "backup": true,
+      "daily": 7,
+      "weekly": 4,
+      "monthly": 12,
+      "db_dumps": "daily"
+    },
+    "T3": {
+      "backup": true,
+      "daily": 7,
+      "weekly": 4,
+      "monthly": 3,
+      "db_dumps": null
+    },
+    "T4": {
+      "backup": true,
+      "daily": 3,
+      "weekly": 2,
+      "monthly": 0,
+      "db_dumps": null
+    },
+    "T5": {
+      "backup": false,
+      "daily": 0,
+      "weekly": 0,
+      "monthly": 0,
+      "db_dumps": null
+    }
+  },
+  "anonymous_volumes_tier": "T5",
+  "hosts": {
+    "node1": {
+      "T2": {
+        "include": [
+          {
+            "kind": "pgdb",
+            "ref": "wiki",
+            "service": "db",
+            "name": "wiki",
+            "excludes": []
+          },
+          {
+            "kind": "volume",
+            "ref": "wiki_uploads",
+            "service": "wiki",
+            "name": "uploads",
+            "excludes": []
+          }
+        ],
+        "exclude": [],
+        "via_dumps": [
+          {
+            "kind": "volume",
+            "ref": "db_raw",
+            "service": "db"
+          }
+        ],
+        "no_backup": []
+      },
+      "T4": {
+        "include": [
+          {
+            "kind": "volume",
+            "ref": "hooks_spool",
+            "service": "hooks",
+            "name": "spool",
+            "excludes": []
+          }
+        ],
+        "exclude": [],
+        "via_dumps": [],
+        "no_backup": []
+      },
+      "T1": {
+        "include": [
+          {
+            "kind": "path",
+            "ref": "/mnt/data/photos",
+            "service": "files",
+            "name": "photos",
+            "excludes": []
+          }
+        ],
+        "exclude": [],
+        "via_dumps": [],
+        "no_backup": []
+      },
+      "T5": {
+        "include": [],
+        "exclude": [],
+        "via_dumps": [],
+        "no_backup": [
+          {
+            "kind": "path",
+            "ref": "/mnt/data/media",
+            "service": "files"
+          }
+        ]
+      }
+    },
+    "pve1": {
+      "T3": {
+        "include": [
+          {
+            "kind": "vm-disk",
+            "ref": "101",
+            "service": "web-vm",
+            "name": "disk",
+            "excludes": []
+          }
+        ],
+        "exclude": [],
+        "via_dumps": [],
+        "no_backup": []
+      }
+    },
+    "vm-web": {
+      "T3": {
+        "include": [
+          {
+            "kind": "volume",
+            "ref": "blog_posts",
+            "service": "blog",
+            "name": "posts",
+            "excludes": []
+          }
+        ],
+        "exclude": [],
+        "via_dumps": [],
+        "no_backup": []
+      }
+    }
+  }
+}

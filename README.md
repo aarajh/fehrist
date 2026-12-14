@@ -10,7 +10,16 @@ fehrist stores only facts that nothing else owns. It holds no image tags, ports,
 
 fehrist needs Python 3.13 or newer.
 
-## Running it
+## Try it
+
+The repository ships an example with three hosts and six components.
+
+    git clone https://github.com/aarajh/fehrist
+    cd fehrist/examples/homelab
+    fehrist validate
+    fehrist render all --check
+
+`validate` prints `ok: 6 services`, and `render all --check` prints nothing and exits 0 because `rendered/` is current. `fehrist render table` prints the components as a Markdown table.
 
 The commands read `./catalog-info.yaml` and the `fehrist.yaml` beside it. Set `FEHRIST_CATALOG` or pass `-i path/to/catalog-info.yaml` to read another catalog from any directory.
 
@@ -91,8 +100,8 @@ fehrist does not deploy anything, hold secrets, or record sizes, versions or por
 
 ## Development and license
 
-    uv run pytest -q
-    uvx ruff check src tests
-    uvx --with pydantic --with pyyaml --with types-PyYAML mypy --strict src
+    uv run --locked pytest -q
+    uv run --locked ruff check src tests
+    uv run --locked mypy --strict src
 
-Apache-2.0, see `LICENSE`.
+The Terraform module tests need `terraform` on your `PATH` and skip without it. Apache-2.0, see `LICENSE`.

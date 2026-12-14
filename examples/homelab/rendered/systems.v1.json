@@ -1,0 +1,165 @@
+{
+  "schema_version": 1,
+  "systems": [
+    {
+      "name": "home",
+      "owner": "alice",
+      "purpose": "Services the household uses",
+      "status": "live",
+      "components": [
+        {
+          "name": "blog",
+          "role": "app",
+          "host": "vm-web",
+          "kind": "compose",
+          "status": "live",
+          "exposure": "public",
+          "url": null,
+          "owner": "alice",
+          "depends_on": [],
+          "data": [
+            {
+              "name": "posts",
+              "kind": "volume",
+              "ref": "blog_posts",
+              "tier": "T3",
+              "alias_of": null,
+              "host": "vm-web"
+            }
+          ]
+        },
+        {
+          "name": "hooks",
+          "role": "worker",
+          "host": "node1",
+          "kind": "compose",
+          "status": "live",
+          "exposure": "public",
+          "url": null,
+          "owner": "alice",
+          "depends_on": [],
+          "data": [
+            {
+              "name": "spool",
+              "kind": "volume",
+              "ref": "hooks_spool",
+              "tier": "T4",
+              "alias_of": null,
+              "host": "node1"
+            }
+          ]
+        },
+        {
+          "name": "wiki",
+          "role": "app",
+          "host": "node1",
+          "kind": "compose",
+          "status": "live",
+          "exposure": "public",
+          "url": "https://wiki.lab.example.internal",
+          "owner": "alice",
+          "depends_on": [
+            "db"
+          ],
+          "data": [
+            {
+              "name": "uploads",
+              "kind": "volume",
+              "ref": "wiki_uploads",
+              "tier": "T2",
+              "alias_of": null,
+              "host": "node1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "infra",
+      "owner": "alice",
+      "purpose": "Shared plumbing under the services",
+      "status": "live",
+      "components": [
+        {
+          "name": "db",
+          "role": "db",
+          "host": "node1",
+          "kind": "compose",
+          "status": "live",
+          "exposure": "loopback",
+          "url": "https://db.lab.example.internal",
+          "owner": "alice",
+          "depends_on": [],
+          "data": [
+            {
+              "name": "wiki",
+              "kind": "pgdb",
+              "ref": "wiki",
+              "tier": "T2",
+              "alias_of": null,
+              "host": "node1"
+            },
+            {
+              "name": "raw",
+              "kind": "volume",
+              "ref": "db_raw",
+              "tier": "T2",
+              "alias_of": null,
+              "host": "node1"
+            }
+          ]
+        },
+        {
+          "name": "files",
+          "role": "storage",
+          "host": "node1",
+          "kind": "host",
+          "status": "live",
+          "exposure": "none",
+          "url": null,
+          "owner": "alice",
+          "depends_on": [],
+          "data": [
+            {
+              "name": "photos",
+              "kind": "path",
+              "ref": "/mnt/data/photos",
+              "tier": "T1",
+              "alias_of": null,
+              "host": "node1"
+            },
+            {
+              "name": "media",
+              "kind": "path",
+              "ref": "/mnt/data/media",
+              "tier": "T5",
+              "alias_of": null,
+              "host": "node1"
+            }
+          ]
+        },
+        {
+          "name": "web-vm",
+          "role": "vm",
+          "host": "pve1",
+          "kind": "vm",
+          "status": "live",
+          "exposure": "none",
+          "url": null,
+          "owner": "alice",
+          "depends_on": [],
+          "data": [
+            {
+              "name": "disk",
+              "kind": "vm-disk",
+              "ref": "101",
+              "tier": "T3",
+              "alias_of": null,
+              "host": "pve1"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,181 @@
+# fehrist catalog: System, Component and Resource entities. fehrist keys are under spec.fehrist;
+# a status override is annotation fehrist.example.com/status. spec.lifecycle is derived: run `fehrist fmt`.
+---
+apiVersion: fehrist/v1
+kind: System
+metadata:
+  name: home
+  description: Services the household uses
+spec:
+  owner: alice
+---
+apiVersion: fehrist/v1
+kind: System
+metadata:
+  name: infra
+  description: Shared plumbing under the services
+spec:
+  owner: alice
+---
+apiVersion: fehrist/v1
+kind: Component
+metadata:
+  name: wiki
+  description: Household wiki
+  annotations:
+    fehrist.example.com/public-approved: alice 2026-01-05
+  links:
+  - url: https://wiki.lab.example.internal
+spec:
+  type: service
+  lifecycle: production
+  owner: alice
+  system: home
+  dependsOn:
+  - resource:db
+  fehrist:
+    host: node1
+    kind: compose
+    source: services/wiki/docker-compose.yml
+    exposure: public
+    role: app
+    public_hostnames:
+    - wiki.example.com
+    data:
+    - name: uploads
+      kind: volume
+      ref: wiki_uploads
+      tier: T2
+---
+apiVersion: fehrist/v1
+kind: Component
+metadata:
+  name: blog
+  description: Static blog served straight from the web VM's public address
+  annotations:
+    fehrist.example.com/public-approved: alice 2026-01-05
+spec:
+  type: service
+  lifecycle: production
+  owner: alice
+  system: home
+  fehrist:
+    host: vm-web
+    kind: compose
+    source: services/blog/docker-compose.yml
+    exposure: public
+    role: app
+    public_hostnames:
+    - blog.example.com
+    ingress: direct
+    data:
+    - name: posts
+      kind: volume
+      ref: blog_posts
+      tier: T3
+---
+apiVersion: fehrist/v1
+kind: Component
+metadata:
+  name: hooks
+  description: Webhook receiver, exposed on one path only
+  annotations:
+    fehrist.example.com/public-approved: alice 2026-01-05
+spec:
+  type: worker
+  lifecycle: production
+  owner: alice
+  system: home
+  fehrist:
+    host: node1
+    kind: compose
+    source: services/hooks/docker-compose.yml
+    exposure: public
+    role: worker
+    public_hostnames:
+    - hooks.example.com
+    tunnel: edge
+    public_path: ^/hook/[a-z0-9-]+$
+    data:
+    - name: spool
+      kind: volume
+      ref: hooks_spool
+      tier: T4
+---
+apiVersion: fehrist/v1
+kind: Resource
+metadata:
+  name: db
+  description: Shared Postgres
+  links:
+  - url: https://db.lab.example.internal
+spec:
+  type: database
+  lifecycle: production
+  owner: alice
+  system: infra
+  fehrist:
+    host: node1
+    kind: compose
+    source: services/db/docker-compose.yml
+    exposure: loopback
+    role: db
+    data:
+    - name: wiki
+      kind: pgdb
+      ref: wiki
+      tier: T2
+    - name: raw
+      kind: volume
+      ref: db_raw
+      tier: T2
+      backup: via-dumps
+---
+apiVersion: fehrist/v1
+kind: Resource
+metadata:
+  name: web-vm
+  description: The VM that runs the blog
+spec:
+  type: virtual-machine
+  lifecycle: production
+  owner: alice
+  system: infra
+  fehrist:
+    host: pve1
+    kind: vm
+    source: qm:101
+    exposure: none
+    role: vm
+    data:
+    - name: disk
+      kind: vm-disk
+      ref: '101'
+      tier: T3
+---
+apiVersion: fehrist/v1
+kind: Resource
+metadata:
+  name: files
+  description: Bulk storage on the main node
+spec:
+  type: storage
+  lifecycle: production
+  owner: alice
+  system: infra
+  fehrist:
+    host: node1
+    kind: host
+    source: mount:/mnt/data
+    exposure: none
+    role: storage
+    notes: Photos are the only data here that cannot be recreated.
+    data:
+    - name: photos
+      kind: path
+      ref: /mnt/data/photos
+      tier: T1
+    - name: media
+      kind: path
+      ref: /mnt/data/media
+      tier: T5

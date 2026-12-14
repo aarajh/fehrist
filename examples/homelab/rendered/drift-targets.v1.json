@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "container_services": [],
+  "persistent_systemd": [],
+  "expected_disabled": {}
+}

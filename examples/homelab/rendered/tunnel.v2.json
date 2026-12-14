@@ -1,0 +1,22 @@
+{
+  "schema_version": 2,
+  "tunnels": [
+    "edge",
+    "main"
+  ],
+  "ingress": [
+    {
+      "hostname": "hooks.example.com",
+      "component": "hooks",
+      "tunnel": "edge",
+      "service": "http://edge-proxy:80",
+      "path": "^(?:^/hook/[a-z0-9-]+$)$"
+    },
+    {
+      "hostname": "wiki.example.com",
+      "component": "wiki",
+      "tunnel": "main",
+      "service": "http://proxy:80"
+    }
+  ]
+}
