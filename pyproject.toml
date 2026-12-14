@@ -1,6 +1,6 @@
 [project]
 name = "fehrist"
-version = "0.2.0"
+version = "0.2.1"
 description = "A small inventory of what runs where on your hosts and how each piece of data is backed up, as YAML entities with a versioned render contract"
 readme = "README.md"
 license = "Apache-2.0"
