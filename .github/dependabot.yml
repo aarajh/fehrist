@@ -1,0 +1,18 @@
+# Version updates. The workflows pin every action to a commit, so without this nothing moves those pins forward.
+# Each ecosystem's updates come grouped into one weekly PR.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        patterns: ["*"]
