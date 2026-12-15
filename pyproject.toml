@@ -11,6 +11,7 @@ dependencies = ["pydantic>=2.7", "pyyaml>=6"]
 [project.urls]
 Homepage = "https://github.com/aarajh/fehrist"
 Source = "https://github.com/aarajh/fehrist"
+Documentation = "https://aarajh.github.io/fehrist/"
 
 [project.scripts]
 fehrist = "fehrist.cli:main"
